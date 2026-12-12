@@ -166,6 +166,18 @@ class RenderTest(SessionCase):
         self.clock.advance(200)
         self.assertEqual(len(self.of("render")), 3)
 
+    def test_failed_render_releases_the_slot(self):
+        self.open_preview()
+        self.edit()
+        self.clock.advance(60)
+        self.edit()
+        self.clock.advance(60)
+        self.assertEqual(len(self.of("render")), 2, "in flight")
+        rev = self.of("render")[-1]["rev"]
+        self.receive(type="rendered", rev=rev, view_id=self.view.id(), ms=1, error=True)
+        self.assertEqual(len(self.of("render")), 3, "no wait for the 2 s timeout")
+        self.assertIn("render of rev %d failed" % rev, "\n".join(self.host.logs))
+
     def test_updates_during_continuous_typing(self):
         self.open_preview()
         for _ in range(40):

@@ -338,6 +338,8 @@ class Session:
 
     def _on_rendered(self, message):
         rev = message.get("rev")
+        if message.get("error") is True:
+            self.host.log("the render of rev %s failed; see the helper messages" % rev)
         if self._in_flight is not None and isinstance(rev, int) and rev >= self._in_flight:
             self._in_flight = None
             self._try_render()

@@ -331,6 +331,7 @@ Status: Confirmed (2026-12-12).
 - When the shown view changes, the package stores the new position and does not send `scroll`. The `render` field `line` gives the position to the helper.
 - For the last source line, `y_next` is the layout position of the end of the buffer plus one line height.
 - If the helper sends a `line` equal to or larger than the line count, the editor scrolls to its bottom.
+- A `rendered` message with `error: true` (optional field, the render failed) releases the render slot as each `rendered` does. The package writes one console line. It does not send the same text again. The next change sends a new `render`.
 
 ### ADR-005: Distribution of the helper as a Homebrew formula with bottles
 
