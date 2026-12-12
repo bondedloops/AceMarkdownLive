@@ -52,7 +52,7 @@ If the preview never showed a Markdown file and the active file is not Markdown,
 - Scroll the preview. The editor scrolls to the same part.
 - Click a link to a different `.md` file. Sublime Text opens that file. If the link has a fragment, Sublime Text goes to the heading.
 - If you select a tab that is not Markdown, the preview continues to show the last Markdown file.
-- For a file of more than 2 MB, the preview updates when you save or when you stop typing for 1 second.
+- For a file of more than 2 MB (size in bytes of UTF-8), the preview updates when you save or when you stop typing for 1 second.
 
 ## 5. Settings
 

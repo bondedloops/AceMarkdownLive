@@ -236,7 +236,7 @@ Status: Confirmed (2026-12-12).
 - The package always sends the full buffer text. A pipe transfers 1 MB in a few milliseconds. The writer thread does the write, so a large write does not block the UI thread.
 - The debounce delay increases with the buffer size:
 
-  | Buffer size | Debounce |
+  | Buffer size (UTF-8 bytes) | Debounce |
   |---|---|
   | Up to 200 KB | 50 ms (maximum wait 250 ms) |
   | 200 KB to 2 MB | 300 ms (maximum wait 1 s) |
@@ -653,7 +653,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - `plugin/AceMarkdownLive.py` contains only the Sublime Text code: commands, listeners and the host adapter.
 - `plugin/ace_markdown_live/` contains the logic. It does not import `sublime`: `session` (state machine), `process` (child process and threads), `protocol`, `debounce`, `scrollmath`, `headings`, `discovery`, `restart`, `messages`.
 - All session state changes occur on the UI thread. The reader threads give each message to the UI thread with `sublime.set_timeout`. Only the writer queue uses a lock.
-- The large-buffer limits of ADR-003 use the number of characters (`view.size()`). 1 KB is 1024.
+- The large-buffer limits of ADR-003 are in bytes of UTF-8. 1 KB is 1024. The package measures the bytes when the shown view changes and at each `render`. Between these, it multiplies `view.size()` by the last bytes for each character. Reason: to encode the buffer on each key press is too slow.
 - The package shows a mismatch dialog one time. After that, the next failure shows only a status message.
 - Key bindings: the package sets no key binding. `Default.sublime-keymap` contains a commented example. Reason: a default binding can conflict with the bindings of the user or of a different package.
 
