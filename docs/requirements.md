@@ -1,6 +1,6 @@
 # AceMarkdownLive: Requirements
 
-Status: Draft for v1. Last update: 2026-12-12.
+Status: Draft for v1. Last update: 2026-12-12 (spike results for R-01, R-02, R-05).
 
 This document uses ASD-STE100 Simplified Technical English.
 
@@ -115,12 +115,19 @@ Q-02 to Q-07 are closed. See D-17 to D-22.
 
 ### 5.2 Risks
 
+The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-12. The prototype and the evidence are in `spike/` (`spike/README.md`).
+
 - R-01: `http` images. App Transport Security blocks `http` loads in `WKWebView` by default. ADR-010 sets `NSAllowsArbitraryLoadsInWebContent`. A prototype must confirm that `http` images load from a page with a custom URL scheme.
+  - **Status: Resolved (2026-12-12).** With the ATS key, `http` images from a qualified host name, from `127.0.0.1` and from a remote server load. WebKit does not upgrade them to `https`. Without the ATS key, `http` images from host names do not load. Thus, the key is necessary. The `block_remote_images` policy blocks all remote images, and no request goes to the server. Evidence: `spike/README.md`, `spike/evidence/r01-*.png`.
 - R-02: Mermaid and the CSP. ADR-010 blocks `'unsafe-eval'`. If the Mermaid version needs `eval` or `new Function`, diagrams do not render. A prototype must confirm this. A change of the CSP needs an ADR update.
+  - **Status: Resolved (2026-12-12).** `mermaid@12.4.1` renders a flowchart and a sequence diagram under the ADR-010 CSP. There are no CSP violations. The CSP does not change. `style-src 'unsafe-inline'` is necessary: without it, the diagrams are broken. Mermaid must use `securityLevel: "strict"`. Evidence: `spike/evidence/r02-*.png`.
+  - Remaining action: each Mermaid upgrade must run the same check again (a renderer test under the CSP).
 - R-03: Ad-hoc signature of the bundle. If Homebrew changes the executable after the build (relocation), the ad-hoc bundle signature becomes invalid. The formula test must run `codesign --verify` on the installed bundle.
 - R-06: macOS 26 runners. The bottle must be built on macOS 26 (D-18). A first CI run must confirm that GitHub Actions has a hosted macOS 26 arm64 runner.
 - R-04: Command Line Tools on GitHub Actions runners. CI must build with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. A first CI run must confirm that the hosted macOS runners have the Command Line Tools.
 - R-05: Start of an AppKit bundle executable outside LaunchServices. ADR-007 starts the executable directly with pipes. A prototype must confirm that the window, `WKWebView` and "no focus on update" (REQ-35) operate in this mode.
+  - **Status: Partly resolved (2026-12-12).** Confirmed: the direct start with pipes, `Bundle.main`, the activation policy `accessory`, the window, `WKWebView`, the scheme handlers, the JavaScript round trip, and the stop when stdin closes (less than 30 ms).
+  - Not confirmed: "no focus on update". The helper stayed inactive and its window never became key. But the screen was locked during the run, and a locked screen also blocks an explicit activation (the positive control did not pass). Action: run `spike/run.sh` again with an unlocked screen. The positive control must show `PASS`.
 
 ## 6. Decisions log
 
