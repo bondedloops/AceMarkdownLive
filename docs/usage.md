@@ -32,7 +32,17 @@ You do not need Xcode.
 2. Open the Command Palette.
 3. Select **AceMarkdownLive: Toggle Preview**.
 
-The key binding is to be decided.
+The command shows the preview. Select the command again to hide the preview.
+
+The package sets no key binding. To add one, open **Preferences > Package Settings > AceMarkdownLive > Key Bindings** and add, for example:
+
+```json
+[
+    { "keys": ["super+alt+m"], "command": "ace_markdown_live_toggle_preview" }
+]
+```
+
+If the preview never showed a Markdown file and the active file is not Markdown, the command shows a status message only.
 
 ## 4. Use the preview
 
@@ -40,7 +50,9 @@ The key binding is to be decided.
 - Select a different Markdown tab. The preview shows that file.
 - Scroll the editor. The preview scrolls to the same part.
 - Scroll the preview. The editor scrolls to the same part.
-- Click a link to a different `.md` file. Sublime Text opens that file.
+- Click a link to a different `.md` file. Sublime Text opens that file. If the link has a fragment, Sublime Text goes to the heading.
+- If you select a tab that is not Markdown, the preview continues to show the last Markdown file.
+- For a file of more than 2 MB, the preview updates when you save or when you stop typing for 1 second.
 
 ## 5. Settings
 
@@ -60,7 +72,14 @@ The repository has a `Makefile`. To see all targets, run:
 make
 ```
 
+Useful targets:
+
+- `make test-plugin` runs the package tests. It needs only `python3`. It does not need Sublime Text.
+- `make package` makes `build/AceMarkdownLive.sublime-package`.
+- `make dev-install` links `plugin/` into the Sublime Text `Packages` folder. `make dev-uninstall` removes the link.
+
 ## 7. Troubleshooting
 
-- **The package shows "helper not found".** Install the helper with Homebrew (step 1 of section 2).
+- **The package shows "The preview helper is not installed".** Install the helper with Homebrew (step 1 of section 2). If the helper is in a different location, set `helper_path`.
+- **The package shows "The preview helper did not start" or "stopped 3 times".** Open the Sublime Text console (**View > Show Console**). Lines from the helper start with `AceMarkdownLive helper:`. Then select **AceMarkdownLive: Toggle Preview** again.
 - **`brew install` fails with a compiler error.** Run `xcode-select --install`. Then run `brew install bondedloops/tap/ace-markdown-live` again.
