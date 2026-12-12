@@ -8,7 +8,7 @@ import unittest
 import support
 from support import FakeHost, FakeView, UiLoop
 
-from ace_markdown_live import discovery, messages
+from ace_markdown_live import discovery, messages, protocol
 from ace_markdown_live.process import HelperProcess
 from ace_markdown_live.session import READY, Session
 
@@ -155,6 +155,24 @@ class HelperTest(ProcessCase):
         self.assertLess(time.monotonic() - started, 0.1, "shutdown must not block")
         self.processes[0].join()
         self.assertLess(self.processes[0].popen.returncode, 0)
+
+    def check_message_is_dropped(self, bad_value, error_name):
+        self.session.toggle()
+        self.wait(lambda: self.received("scroll"))
+        process = self.processes[0]
+        process.send({"type": "scroll", "view_id": 1, "line": bad_value})
+        self.wait(lambda: any(error_name in line for line in self.host.logs))
+        process.send(protocol.hide())
+        self.wait(lambda: self.received("hide"), 3)
+        self.assertEqual(len(self.processes), 1, "no restart")
+        self.assertIsNone(process.popen.poll())
+        self.assertIn("dropped scroll", "\n".join(self.host.logs))
+
+    def test_value_error_payload_is_dropped(self):
+        self.check_message_is_dropped(float("nan"), "ValueError")
+
+    def test_type_error_payload_is_dropped(self):
+        self.check_message_is_dropped({1, 2}, "TypeError")
 
     def test_spawn_error(self):
         bad = os.path.join(self.temp, "bad")

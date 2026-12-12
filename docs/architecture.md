@@ -229,6 +229,7 @@ Status: Confirmed (2026-12-12).
 - The package uses a trailing debounce of 50 ms after the last change. During continuous typing, it sends a `render` at least each 250 ms. Thus, the preview updates while the user types (REQ-31).
 - Not more than one `render` is in flight. The package sends the next `render` only after it receives `rendered` for the previous `rev`, or after 2 seconds.
 - The writer thread keeps only the newest pending `render` and the newest pending `scroll`. It discards older pending messages of the same type.
+- If the writer thread cannot encode a message (for example a non-finite number or a value that JSON does not have), it writes a log entry and drops only that message. stdin stays open and the thread continues. Only a write error on the pipe stops the writer thread.
 
 #### Large buffers
 
