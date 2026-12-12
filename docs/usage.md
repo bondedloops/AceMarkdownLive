@@ -42,6 +42,19 @@ The key binding is to be decided.
 - Scroll the preview. The editor scrolls to the same part.
 - Click a link to a different `.md` file. Sublime Text opens that file.
 
+### 4.1 What the preview shows
+
+The preview shows GitHub Flavored Markdown with the GitHub light style: tables, task lists, strikethrough, autolinks, alerts, footnotes, emoji shortcodes, front matter, highlighted code and Mermaid diagrams.
+
+Differences from GitHub:
+
+- The preview does not link `#123`, `@user` or commit IDs.
+- A path that starts with `/` is an absolute path on the disk.
+- An unsaved file does not show images with a relative path.
+- There is no math support.
+
+The preview removes unsafe HTML. Scripts in a document do not run.
+
 ## 5. Settings
 
 Open **Preferences > Package Settings > AceMarkdownLive > Settings**.
