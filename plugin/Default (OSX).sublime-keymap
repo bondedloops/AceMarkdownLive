@@ -1,0 +1,9 @@
+[
+    {
+        "keys": ["super+alt+m"],
+        "command": "ace_markdown_live_toggle_preview",
+        "context": [
+            { "key": "selector", "operator": "equal", "operand": "text.html.markdown" }
+        ]
+    }
+]

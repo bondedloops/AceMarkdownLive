@@ -9,6 +9,7 @@ import unittest
 import support
 
 import run_helper
+from ace_markdown_live import discovery
 
 ROOT = os.path.dirname(support.PLUGIN)
 FIXTURE = os.path.join(support.HERE, "fixtures", "run.md")
@@ -142,6 +143,9 @@ class MakefileTest(unittest.TestCase):
                 result = self.make("dev-install", setting)
                 self.assertEqual(result.returncode, 0, result.stdout)
             self.assertEqual(os.path.realpath(link), os.path.realpath(support.PLUGIN))
+            # Discovery follows this link to the build folder of the checkout (D-31).
+            self.assertEqual(discovery.development_app(packages), (os.path.join(
+                os.path.realpath(ROOT), "build", discovery.APP_NAME), None))
             self.assertEqual(self.make("dev-uninstall", setting).returncode, 0)
             self.assertFalse(os.path.lexists(link))
             os.mkdir(link)  # a real installation: never touch it

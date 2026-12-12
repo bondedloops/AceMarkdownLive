@@ -99,7 +99,8 @@ Status: Confirmed (2026-12-12).
 │   ├── ace_markdown_live/         # Pure Python modules: protocol, helper process, scroll mapping.
 │   ├── AceMarkdownLive.sublime-settings
 │   ├── AceMarkdownLive.sublime-commands
-│   ├── Default.sublime-keymap
+│   ├── Default (OSX).sublime-keymap
+│   ├── Context.sublime-menu
 │   └── Main.sublime-menu
 ├── helper/                        # Swift package for the preview helper.
 │   ├── Package.swift              # SwiftPM. Deployment target macOS 26. No XCTest.
@@ -279,7 +280,7 @@ Status: Confirmed (2026-12-12).
 - Plugin reload or package removal (`plugin_unloaded`): the package sends `quit` and closes stdin. If the helper does not stop in 1 second, the package terminates it (`SIGTERM`).
 - Sublime Text exit or crash: the pipe closes. The helper reads end-of-file on stdin and stops in less than 1 second. As a second protection, the helper examines its parent process ID each 2 seconds. If the parent process ID changes, the helper stops.
 - Helper crash: the stdout reader thread reads end-of-file. The package shows in the status bar: "AceMarkdownLive: The preview helper stopped. Restarting." Then it starts the helper again, and does the handshake again. Then it sends `config`, `show` (if the preview was visible), the newest `render` of the shown view and the last `scroll`.
-- Restart limit: not more than 3 restarts in 60 seconds. After this limit, the package does not restart the helper. It shows: "AceMarkdownLive: The preview helper stopped 3 times. See the Sublime Text console for details." The next "Toggle Preview" command resets the counter.
+- Restart limit: not more than 3 restarts in 60 seconds. After this limit, the package does not restart the helper. It shows: "AceMarkdownLive: The preview helper stopped 3 times. See the Sublime Text console for details." The next command that shows the preview (open or toggle) resets the counter.
 - Fatal error: after an `error` with `fatal: true` (for example, the renderer bundle is missing), the package does not restart the helper. It shows the `message` of the error.
 
 #### Test hooks (helper implementation, 2026-12-12)
@@ -574,7 +575,7 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
 
   > AceMarkdownLive: The package is too old for the preview helper (protocol H, the package needs protocol P). Open the Command Palette and select "Package Control: Upgrade Package".
 
-- The package shows a mismatch message one time for each Sublime Text session. It stops the helper. The next "Toggle Preview" command does the discovery and the handshake again.
+- The package shows a mismatch message one time for each Sublime Text session. It stops the helper. The next command that shows the preview does the discovery and the handshake again.
 
 ### ADR-008: Preview window position
 
@@ -835,7 +836,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - All session state changes occur on the UI thread. The reader threads give each message to the UI thread with `sublime.set_timeout`. Only the writer queue uses a lock.
 - The large-buffer limits of ADR-003 are in bytes of UTF-8. 1 KB is 1024. The package measures the bytes when the shown view changes and at each `render`. Between these, it multiplies `view.size()` by the last bytes for each character. Reason: to encode the buffer on each key press is too slow.
 - The package shows a mismatch dialog one time. After that, the next failure shows only a status message.
-- Key bindings: the package sets no key binding. `Default.sublime-keymap` contains a commented example. Reason: a default binding can conflict with the bindings of the user or of a different package.
+- Key bindings: see ADR-012. Change (2026-12-12, D-30): the package now sets ⌘⌥M. The binding operates only in a Markdown view.
 
 ### ADR-012: Commands, Command Palette, key binding and context menu
 
@@ -847,6 +848,13 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
   - `AceMarkdownLive.sublime-commands` has the three captions of REQ-101.
   - `Default (OSX).sublime-keymap`: `super+alt+m` runs the toggle command with the context `{"key": "selector", "operator": "equal", "operand": "text.html.markdown"}`.
   - `Context.sublime-menu`: the entry `Open in AceMarkdownLive` runs the open command. It uses the same `is_visible()`, so it shows only in Markdown views.
+- Implementation (2026-12-12):
+  - "Active view is Markdown" also means: the view is not a widget and is not loading.
+  - The close command does not show in a view that is not Markdown (REQ-102). It is enabled there while the preview is visible, so that `run_command` can close the preview.
+  - The open command shows the preview again if it is visible already. It does not hide it.
+  - The toggle command does not operate in a view that is not Markdown.
+  - `find_helper` returns the executable and, for each location that does not operate, the location and the reason. The package writes these lines to the console and puts them in the dialog. The reasons are: "not set", "not found", "not executable", "not a file", "no executable in the bundle", "the package folder is not a link", `the package link does not point to a "plugin" folder`, and "the Packages folder is not known".
+  - The console also shows the helper that the package uses.
 - Consequences: In a Markdown view, ⌘⇧P and the word "preview" show these commands together with the commands of other preview packages.
 - Rejected options: a separate "previewer" registry. It does not exist in Sublime Text.
 
@@ -865,6 +873,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Renderer in WebKit: `renderer/test/webkit/` loads the committed bundle from a custom URL scheme with the ADR-010 CSP. It examines sanitization, images, Mermaid, links and scroll synchronization. The window is off screen. It writes snapshots (PNG) to `renderer/.build/`. The test has an `eval` probe that causes one `script-src eval` violation on purpose. Each other script violation fails the test. WebKit can report a blocked URL more than one time (macOS 26 CI runner). Thus, the test compares the set of blocked URLs, not the number of violations.
 - Fidelity: a manual check of each fixture against the GitHub rendering.
 - Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
+- Package resources: `tests/plugin/test_resources.py` reads the command, keymap and menu files. It checks the captions, the command names, the selector context of the key binding, and that there is only one keymap file.
 - Package integration: the tests in `tests/plugin/` start a fake helper (`tests/plugin/fake_helper.py`) with the real process and thread code. They also load `AceMarkdownLive.py` with stub `sublime` modules, import the built `.sublime-package`, and compare the used API names with the `sublime.py` of an installed Sublime Text. The tests do not run inside the Sublime Text plugin host.
 - Package with the real helper: `tests/plugin/test_real_helper.py` drives the package session against the built helper and renderer (handshake, `render` and `rendered`, stale `rev`, no scroll echo, `quit`). It is skipped if `build/AceMarkdownLive Preview.app` does not exist. Thus, `make test` runs it after `make helper`. `ACE_HELPER_APP` and `ACE_RENDERER_DIR` select a different app or renderer. The test shows the preview window for some seconds.
 - Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.

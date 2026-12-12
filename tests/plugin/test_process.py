@@ -34,7 +34,7 @@ class ProcessCase(unittest.TestCase):
 
         self.session = Session(
             self.host, self.loop.schedule, process_class=spawn,
-            find_helper=lambda path, log: discovery.find_helper(path, log, ()))
+            find_helper=lambda path, packages: discovery.find_helper(path, packages, ()))
         self.addCleanup(self.cleanup)
 
     def cleanup(self):

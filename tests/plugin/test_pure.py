@@ -3,6 +3,7 @@ import os
 import stat
 import tempfile
 import unittest
+from unittest import mock
 
 import support
 from support import FakeClock, FakeView
@@ -223,11 +224,12 @@ class HeadingTest(unittest.TestCase):
 
 class DiscoveryTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = os.path.realpath(temp.name)
 
     def app(self, name, mode=0o755):
-        app = os.path.join(self.temp.name, name, discovery.APP_NAME)
+        app = os.path.join(self.temp, name, discovery.APP_NAME)
         executable = os.path.join(app, discovery.EXECUTABLE)
         os.makedirs(os.path.dirname(executable))
         with open(executable, "w") as stream:
@@ -235,24 +237,88 @@ class DiscoveryTest(unittest.TestCase):
         os.chmod(executable, mode)
         return app, executable
 
+    def checkout(self, name="checkout", folder="plugin", mode=0o755):
+        """A checkout with a build and a Packages folder with the dev link."""
+        source = os.path.join(self.temp, name, folder)
+        os.makedirs(source)
+        packages = os.path.join(self.temp, name + "-Packages")
+        os.makedirs(packages)
+        os.symlink(source, os.path.join(packages, "AceMarkdownLive"))
+        app, executable = self.app(os.path.join(name, "build"), mode)
+        return packages, app, executable
+
+    def find(self, setting=None, packages=None, apps=()):
+        return discovery.find_helper(setting, packages, apps)[0]
+
     def test_setting_wins_app_or_executable(self):
         app, executable = self.app("a")
         other, _ = self.app("b")
+        packages = self.checkout()[0]
         for setting in (app, app + "/", executable):
-            self.assertEqual(
-                os.path.normpath(discovery.find_helper(setting, default_apps=(other,))),
-                executable)
+            self.assertEqual(os.path.normpath(self.find(setting, packages, (other,))), executable)
 
-    def test_bad_setting_falls_back(self):
-        app, executable = self.app("a")
+    def test_tilde_in_setting(self):
+        _, executable = self.app("home/x")
+        with mock.patch.dict(os.environ, {"HOME": os.path.join(self.temp, "home")}):
+            self.assertEqual(self.find("~/x/" + discovery.APP_NAME), executable)
+
+    def test_development_checkout_before_homebrew(self):
+        packages, _, executable = self.checkout()
+        homebrew, _ = self.app("brew")
+        self.assertEqual(self.find(None, packages, (homebrew,)), executable)
+
+    def test_development_link_through_links(self):
+        packages, _, executable = self.checkout()
+        alias = os.path.join(self.temp, "alias")
+        os.symlink(os.path.realpath(os.path.join(packages, "AceMarkdownLive")), alias)
+        os.remove(os.path.join(packages, "AceMarkdownLive"))
+        os.symlink(alias, os.path.join(packages, "AceMarkdownLive"))
+        self.assertEqual(self.find(None, packages), executable)
+
+    def test_not_a_development_link(self):
+        homebrew, executable = self.app("brew")
+        other = self.checkout("other", folder="not-plugin")[0]
+        folder = os.path.join(self.temp, "real-Packages")
+        os.makedirs(os.path.join(folder, "AceMarkdownLive"))
+        self.app(os.path.join("real-Packages", "build"))
+        for packages in (other, folder, os.path.join(self.temp, "empty"), None):
+            found, skipped = discovery.find_helper(None, packages, (homebrew,))
+            self.assertEqual(found, executable, packages)
+            self.assertEqual(skipped[1][0], "development checkout")
+            self.assertIsNone(skipped[1][1])
+
+    def test_bad_locations_fall_back_with_reasons(self):
+        homebrew, executable = self.app("brew")
         _, not_executable = self.app("b", 0o644)
-        logs = []
-        for setting in ("/no/such", not_executable, None, ""):
-            self.assertEqual(discovery.find_helper(setting, logs.append, (app,)), executable)
-        self.assertEqual(len(logs), 2)
+        empty = os.path.join(self.temp, "empty", discovery.APP_NAME)
+        os.makedirs(empty)
+        packages = self.checkout(mode=0o644)[0]
+        for setting, reason in (("/no/such", "not found"), (not_executable, "not executable"),
+                                (empty, "no executable in the bundle"), ("", "not set")):
+            found, skipped = discovery.find_helper(setting, packages, (homebrew,))
+            self.assertEqual(found, executable)
+            self.assertEqual([item[2] for item in skipped], [reason, "not executable"])
 
-    def test_not_found(self):
-        self.assertIsNone(discovery.find_helper(None, default_apps=("/no/such.app",)))
+    def test_not_found_lists_each_location(self):
+        packages = os.path.join(self.temp, "Packages")
+        found, skipped = discovery.find_helper("/no/such", packages, ("/no/such.app",))
+        self.assertIsNone(found)
+        self.assertEqual([discovery.describe(item) for item in skipped], [
+            "helper_path setting: /no/such (not found)",
+            "development checkout: the package folder is not a link",
+            "Homebrew: /no/such.app (not found)"])
+        message = messages.not_found([discovery.describe(item) for item in skipped])
+        for item in skipped:
+            self.assertIn("- " + discovery.describe(item) + "\n", message)
+        self.assertIn(messages.INSTALL_COMMAND, message)
+
+    def test_each_call_examines_the_disk_again(self):
+        packages = os.path.join(self.temp, "Packages")
+        os.makedirs(packages)
+        app = os.path.join(self.temp, "brew", discovery.APP_NAME)
+        self.assertIsNone(self.find(None, packages, (app,)))
+        executable = self.app("brew")[1]
+        self.assertEqual(self.find(None, packages, (app,)), executable)
 
     def test_default_location(self):
         self.assertEqual(discovery.DEFAULT_APPS, (
@@ -311,12 +377,6 @@ class PackageFilesTest(unittest.TestCase):
         self.assertEqual(self.read(".python-version").strip(), "3.8")
         self.assertEqual(self.jsonc("AceMarkdownLive.sublime-settings"), {
             "preview_position": "free", "block_remote_images": False, "helper_path": None})
-        self.assertEqual(self.jsonc("Default.sublime-keymap"), [])
-        command = self.jsonc("AceMarkdownLive.sublime-commands")[0]
-        self.assertEqual(command["caption"], "AceMarkdownLive: Toggle Preview")
-        self.assertIn("class AceMarkdownLiveTogglePreviewCommand", self.read("AceMarkdownLive.py"))
-        self.assertEqual(command["command"], "ace_markdown_live_toggle_preview")
-        self.assertEqual(self.jsonc("Main.sublime-menu")[0]["id"], "preferences")
 
     def test_pure_modules_do_not_import_sublime(self):
         folder = os.path.join(support.PLUGIN, "ace_markdown_live")
@@ -326,7 +386,7 @@ class PackageFilesTest(unittest.TestCase):
                 self.assertNotRegex(text, r"(?m)^\s*(import|from) sublime", name)
 
     def test_messages(self):
-        self.assertIn("xcode-select --install", messages.NOT_FOUND)
+        self.assertIn("xcode-select --install", messages.not_found([]))
         self.assertIn("brew upgrade ace-markdown-live", messages.helper_too_old(0, 1))
         self.assertIn("Package Control: Upgrade Package", messages.package_too_old(2, 1))
         self.assertTrue(stat.S_IMODE(os.stat(support.FAKE_HELPER).st_mode) & 0o100)

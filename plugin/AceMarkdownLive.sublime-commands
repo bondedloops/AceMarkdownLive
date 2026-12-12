@@ -1,3 +1,5 @@
 [
-    { "caption": "AceMarkdownLive: Toggle Preview", "command": "ace_markdown_live_toggle_preview" }
+    { "caption": "Markdown Preview: Open in AceMarkdownLive", "command": "ace_markdown_live_open_preview" },
+    { "caption": "Markdown Preview: Close AceMarkdownLive", "command": "ace_markdown_live_close_preview" },
+    { "caption": "Markdown Preview: Toggle AceMarkdownLive", "command": "ace_markdown_live_toggle_preview" }
 ]
