@@ -209,6 +209,8 @@ class FakeHost:
         self.config = settings or {}
         self.statuses, self.errors, self.logs, self.helper_logs, self.opened = [], [], [], [], []
         self.not_found = 0
+        self.not_found_locations = []
+        self.packages = None
         if active:
             self.activate(active)
 
@@ -236,8 +238,12 @@ class FakeHost:
     def error_dialog(self, message):
         self.errors.append(message)
 
-    def not_found_dialog(self):
+    def packages_path(self):
+        return self.packages
+
+    def not_found_dialog(self, locations):
         self.not_found += 1
+        self.not_found_locations = locations
 
     def large_file(self, view, is_large):
         if is_large:

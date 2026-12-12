@@ -37,7 +37,7 @@ class SessionCase(unittest.TestCase):
             return process
 
         self.session = Session(self.host, self.clock.schedule, self.clock,
-                               find_helper=lambda path, log: self.helper, process_class=spawn)
+                               find_helper=lambda path, packages: (self.helper, []), process_class=spawn)
 
     @property
     def process(self):

@@ -23,7 +23,7 @@ def main(argv=None):
     parser.add_argument("--seconds", type=float, help="stop after this time")
     args = parser.parse_args(argv)
 
-    executable = discovery.find_helper(args.helper, print, ())
+    executable = discovery.find_helper(args.helper, default_apps=())[0]
     if executable is None:
         print("run: no helper at %s. Build it with: make helper" % args.helper)
         return 1
