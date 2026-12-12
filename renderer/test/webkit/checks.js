@@ -9,7 +9,18 @@ const R = window.AceRenderer;
 const $ = (s) => content.querySelector(s);
 const $$ = (s) => [...content.querySelectorAll(s)];
 const violations = [];
-document.addEventListener('securitypolicyviolation', (e) => violations.push(`${e.effectiveDirective} ${e.blockedURI}`));
+// Script violations of the whole run. This list is never cleared.
+const scriptViolations = [];
+document.addEventListener('securitypolicyviolation', (e) => {
+  const entry = `${e.effectiveDirective} ${e.blockedURI}`;
+  violations.push(entry);
+  if (e.effectiveDirective.startsWith('script-src')) scriptViolations.push(entry);
+});
+// "eval" is expected: the probe below causes it.
+const checkScripts = () => {
+  const other = scriptViolations.filter((v) => !v.endsWith(' eval'));
+  check('no script violation except the eval probe', other.length === 0, other.join('; '));
+};
 
 let rev = 0;
 const render = (name, extra = {}) =>
@@ -22,18 +33,26 @@ const imagesDone = () =>
   })));
 
 check('page loads, API and pageReady', R && typeof R.render === 'function' && (await messages('pageReady')).length === 1, R?.version);
+// Test probe: eval must be blocked. It causes a "script-src eval" violation on purpose.
 let evalBlocked = false;
 try { new Function('return 1')(); } catch (e) { evalBlocked = true; }
-results.push({ name: 'info: page context', ok: true, detail: `visibility=${document.visibilityState} eval-from-native-blocked=${evalBlocked}` });
+results.push({ name: 'info: page context (eval probe: one "script-src eval" violation is expected)', ok: true, detail: `visibility=${document.visibilityState} eval-from-native-blocked=${evalBlocked}` });
 
 if (blocked) {
   await render('images');
   await imagesDone();
   await sleep(300);
+  // Render two times: WebKit can report one blocked URL more than one time.
+  await render('images', { viewId: 2 });
+  await imagesDone();
+  await sleep(300);
   const placeholders = $$('.ace-blocked-image').map((e) => e.textContent);
   check('REQ-73 remote images become placeholders with alt text', placeholders.join() === 'remote,remote http', placeholders.join());
   check('REQ-73 local images still load', $$('img').filter((i) => i.naturalWidth > 0).length >= 6);
-  check('REQ-73 the CSP blocked both remote images', violations.filter((v) => v.startsWith('img-src http')).length === 2, violations.join('; '));
+  const blockedImages = [...new Set(violations.filter((v) => v.startsWith('img-src http')))].sort();
+  check('REQ-73 the CSP blocked both remote images',
+    blockedImages.join() === 'img-src http://example.com/b.png,img-src https://example.com/a.png', violations.join('; '));
+  checkScripts();
   return results;
 }
 
@@ -289,4 +308,5 @@ check('an absolute image path uses the repository root', $('img').naturalWidth =
 
 check('no unexpected renderer error messages', (await messages('error')).length === errorsBefore + 1,
   JSON.stringify(await messages('error')));
+checkScripts();
 return results;
