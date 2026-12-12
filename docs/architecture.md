@@ -227,7 +227,7 @@ Status: Confirmed (2026-12-12).
 | `type` | Fields | Description |
 |---|---|---|
 | `ready` | `protocol: int`, `version: str`, `renderer_version: str` | The reply to `hello`. |
-| `rendered` | `rev: int`, `view_id: int`, `ms: int` | The renderer applied this `rev` to the page. `ms` is the render time. |
+| `rendered` | `rev: int`, `view_id: int`, `ms: int` | The renderer is done with this `rev`. `ms` is the render time. It is also sent after a failed render (see "Render failure"). |
 | `scroll` | `view_id: int`, `line: float` | The preview top line, after a user scroll in the preview (ADR-004). |
 | `open` | `path: str`, `fragment: str \| null`, `view_id: int` | The user clicked a relative link to a `.md` file (ADR-009). `path` is absolute. |
 | `closed` | (none) | The user closed the preview window. The helper hides the window. It does not stop. |
@@ -242,6 +242,7 @@ Status: Confirmed (2026-12-12).
 - `rev` is one counter for each package session. It increases by one for each `render`, for all views. Thus, the order is also correct when the user changes the view.
 - The helper ignores a `render` with a `rev` that is not larger than the last `rev` that it received.
 - The renderer can render asynchronously (Mermaid). Before it changes the page, it compares its `rev` with the last received `rev`. If a newer `rev` arrived, it discards its result.
+- Render failure: if the render of the newest `rev` fails, the page sends `error` and then `rendered` with `error: true` (ADR-011). Thus, the package sends the next `render` without the 2 second delay. The page keeps the previous content. The package does not read the field `error`, and `protocol` does not change.
 - The package ignores a `scroll` or `open` event with a `view_id` that is not the view that the preview shows now.
 
 #### Debounce and flow control
@@ -333,11 +334,13 @@ Implementation (`scroll-math.js`):
 #### Loop and jitter prevention
 
 - Programmatic scrolls do not send events:
-  - Preview: after a programmatic `scrollTo(y_target)`, the renderer ignores scroll events for 200 ms if `abs(scrollY - y_target) < 2` px.
+  - Preview: after a programmatic `scrollTo(y_target)`, the renderer ignores each scroll event with `abs(scrollY - y_target) < 2` px until a user input event occurs. There is no time limit, because an occluded window delivers events late.
   - Editor: after `set_viewport_position`, the package reads `view.viewport_position()` at once and stores it as the last value. Thus, the next poll sees no change.
 - Leader rule: the side with the last user scroll is the leader for 300 ms. During this time, the other side does not send `scroll`.
 - Dead band: a side does not send a change of less than 0.05 lines.
-- Page details: the renderer ignores each scroll event that ends less than 2 px from the last programmatic target, also after 200 ms. A hidden window can deliver an event late. The first event at a different position clears the target.
+- Page details: user input events are `wheel`, `keydown`, `pointerdown` and `touchstart`. A fragment link click is also user input.
+- Page details: the browser also scrolls, for example when the content shrinks and it limits the position. A scroll event is from the browser if the layout (document height or window size) changed and there was no user input in the last 500 ms. Then the page does not send `scroll` and applies the editor line again.
+- Page details: all other scroll events are from the user. A scroll bar drag gives no input event in WebKit. Thus, a scroll with an unchanged layout must count as a user scroll (REQ-42). The first user scroll clears the programmatic target.
 - Page details: if `scrollToLine` arrives while the preview is the leader, the page applies it at the end of the 300 ms. A new user scroll cancels it. Thus, the last editor position is not lost.
 - Page details: a user scroll also changes the line that the page keeps for the next `render`.
 - The `scroll` message is sent on the next frame, or after 100 ms if the window produces no frames.
@@ -582,9 +585,10 @@ Evidence: `spike/README.md` and `spike/evidence/`. The prototype serves `index.h
 #### Sanitization (renderer)
 
 - DOMPurify 3.5.1 sanitizes the full HTML into an inert document. The page changes the image URLs there, then moves the nodes into the page. Thus, no resource loads before the change.
-- Removed elements: `script`, `style`, `link`, `meta`, `base`, `iframe`, `frame`, `frameset`, `object`, `embed`, `form`, `button`, `textarea`, `select`, `option`, `optgroup`, `dialog`, `template`, `math`, inline `svg` (only the alert icons stay) and each `input` that is not a checkbox. Checkboxes are always disabled.
+- Removed elements: `script`, `style`, `link`, `meta`, `base`, `iframe`, `frame`, `frameset`, `object`, `embed`, `form`, `button`, `textarea`, `select`, `option`, `optgroup`, `dialog`, `template`, `math`, `svg` and each `input` that is not a checkbox. Checkboxes are always disabled.
 - Removed attributes: event handlers, `style`, `action`, `formaction`, `background`, `ping`, `autofocus`. Table alignment thus uses the attribute `align`.
 - `SANITIZE_NAMED_PROPS` adds the prefix `user-content-` to each `id` and `name`, as GitHub does. This prevents DOM clobbering, and a heading such as `## Title` keeps its ID. A link `#title` finds `user-content-title`.
+- The alert icons are SVG. The page adds them after sanitization. Thus, a document cannot supply an SVG that stays.
 - Mermaid output is not sanitized again. Mermaid `securityLevel: "strict"` sanitizes it.
 
 - Consequences: A malicious Markdown file cannot run code in the preview. With the default setting, a document with remote images causes network requests, as on GitHub (D-16).
@@ -611,7 +615,7 @@ The page defines one global object, `window.AceRenderer`. The helper calls it wi
 
 | Call | Description |
 |---|---|
-| `AceRenderer.render({rev, viewId, text, baseDir, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
+| `AceRenderer.render({rev, viewId, text, baseDir, repoRoot, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `repoRoot` is optional: the root folder of the git repository that contains `baseDir`, or `null`. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
 | `AceRenderer.scrollToLine(line)` | Scroll to the editor line (ADR-004). This scroll is programmatic. It sends no `scroll` event. |
 | `AceRenderer.version` | The renderer version (a string). |
 
@@ -624,7 +628,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 | `type` | Fields | Description |
 |---|---|---|
 | `pageReady` | `version` | The page loaded. The helper sends `render` only after this message. |
-| `rendered` | `rev`, `viewId`, `ms` | The page shows this `rev`. The helper sends `rendered` to the package. |
+| `rendered` | `rev`, `viewId`, `ms`, `error` (optional) | The page is done with this `rev`. `error: true` means that the render failed. The helper sends `rendered` to the package. |
 | `scroll` | `viewId`, `line` | A user scroll in the preview (ADR-004). The helper sends `scroll` to the package. |
 | `link` | `viewId`, `href` | The user clicked a link that is not a fragment in the same document. `href` is the raw value of the attribute. |
 | `log` | `level`, `message` | The helper writes it to stderr. |
@@ -642,6 +646,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 - The page changes the `src` of each local image to an `ace-file:` URL: `ace-file://` followed by the absolute path, percent-encoded.
 - markdown-it encodes URLs. The page decodes the URL one time before it encodes the path. Without this step, a space becomes `%2520` (spike finding).
 - A relative path is relative to `baseDir`. If `baseDir` is `null` (unsaved buffer), the page does not show relative images.
+- A path that starts with `/` is relative to `repoRoot`, as for links (ADR-009) and as on GitHub. Without `repoRoot`, it is an absolute file system path. The helper gives `repoRoot` with the same rule that it uses for links.
 - The helper serves only image files from `ace-file:` (ADR-010).
 
 #### Testable core

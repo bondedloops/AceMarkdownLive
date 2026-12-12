@@ -1,5 +1,6 @@
 // HTML sanitization (ADR-010, REQ-20). Needs a DOM.
 import createDOMPurify from 'dompurify';
+import { alertIcon } from './markdown.js';
 
 export const PURIFY_CONFIG = {
   // A body element of an inert document: nothing loads before the URL changes.
@@ -11,6 +12,7 @@ export const PURIFY_CONFIG = {
   FORBID_TAGS: [
     'script', 'style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed',
     'form', 'button', 'textarea', 'select', 'option', 'optgroup', 'dialog', 'template', 'math',
+    'svg', // GitHub removes inline SVG.
   ],
   FORBID_ATTR: ['style', 'action', 'formaction', 'background', 'ping', 'autofocus'],
 };
@@ -25,10 +27,13 @@ export function sanitize(html) {
         // Only task list checkboxes, and always disabled.
         if ((node.getAttribute('type') || '').toLowerCase() === 'checkbox') node.setAttribute('disabled', '');
         else node.remove();
-      } else if (data.tagName === 'svg' && !node.classList.contains('octicon')) {
-        node.remove(); // GitHub removes inline SVG. Only our alert icons stay.
       }
     });
   }
-  return purify.sanitize(html, PURIFY_CONFIG);
+  const body = purify.sanitize(html, PURIFY_CONFIG);
+  // Our icons come after sanitization: the document cannot supply an SVG.
+  for (const title of body.querySelectorAll('.markdown-alert > p.markdown-alert-title[data-alert]')) {
+    title.insertAdjacentHTML('afterbegin', alertIcon(title.dataset.alert));
+  }
+  return body;
 }

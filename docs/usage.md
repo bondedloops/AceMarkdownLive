@@ -49,7 +49,7 @@ The preview shows GitHub Flavored Markdown with the GitHub light style: tables, 
 Differences from GitHub:
 
 - The preview does not link `#123`, `@user` or commit IDs.
-- A path that starts with `/` is an absolute path on the disk.
+- A path that starts with `/` starts at the root of the git repository, as on GitHub. Outside a repository, it is an absolute path on the disk.
 - An unsaved file does not show images with a relative path.
 - There is no math support.
 
