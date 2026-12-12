@@ -1,6 +1,6 @@
 # AceMarkdownLive: Requirements
 
-Status: Draft for v1. Last update: 2026-12-12 (spike results for R-01, R-02, R-05).
+Status: Draft for v1. Last update: 2026-12-12 (helper tests for R-01 to R-06).
 
 This document uses ASD-STE100 Simplified Technical English.
 
@@ -115,20 +115,24 @@ Q-02 to Q-07 are closed. See D-17 to D-22.
 
 ### 5.2 Risks
 
-The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-12. The prototype and the evidence are in `spike/` (`spike/README.md`).
+The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-12. The prototype and the evidence were in `spike/` (`spike/README.md`). The `helper-app` sub-agent removed `spike/` after `helper/scripts/test.sh` had the same checks. The files are in the git history (commit `65baa0d`, PR #1).
 
 - R-01: `http` images. App Transport Security blocks `http` loads in `WKWebView` by default. ADR-010 sets `NSAllowsArbitraryLoadsInWebContent`. A prototype must confirm that `http` images load from a page with a custom URL scheme.
-  - **Status: Resolved (2026-12-12).** With the ATS key, `http` images from a qualified host name, from `127.0.0.1` and from a remote server load. WebKit does not upgrade them to `https`. Without the ATS key, `http` images from host names do not load. Thus, the key is necessary. The `block_remote_images` policy blocks all remote images, and no request goes to the server. Evidence: `spike/README.md`, `spike/evidence/r01-*.png`.
+  - **Status: Resolved (2026-12-12).** With the ATS key, `http` images from a qualified host name, from `127.0.0.1` and from a remote server load. WebKit does not upgrade them to `https`. Without the ATS key, `http` images from host names do not load. Thus, the key is necessary. The `block_remote_images` policy blocks all remote images, and no request goes to the server. Evidence: `spike/README.md`, `spike/evidence/r01-*.png` (git history).
+  - Helper tests (2026-12-12): `helper/scripts/test.sh` repeats these checks with the real helper: `http` image from `127.0.0.1` and from the host name `ace-test.localtest.me` load, no `Referer`, `block_remote_images` blocks both and the server gets no request. Status: `PASS`.
 - R-02: Mermaid and the CSP. ADR-010 blocks `'unsafe-eval'`. If the Mermaid version needs `eval` or `new Function`, diagrams do not render. A prototype must confirm this. A change of the CSP needs an ADR update.
-  - **Status: Resolved (2026-12-12).** `mermaid@12.4.1` renders a flowchart and a sequence diagram under the ADR-010 CSP. There are no CSP violations. The CSP does not change. `style-src 'unsafe-inline'` is necessary: without it, the diagrams are broken. Mermaid must use `securityLevel: "strict"`. Evidence: `spike/evidence/r02-*.png`.
+  - **Status: Resolved (2026-12-12).** `mermaid@12.4.1` renders a flowchart and a sequence diagram under the ADR-010 CSP. There are no CSP violations. The CSP does not change. `style-src 'unsafe-inline'` is necessary: without it, the diagrams are broken. Mermaid must use `securityLevel: "strict"`. Evidence: `spike/evidence/r02-*.png` (git history).
+  - Helper tests (2026-12-12): with the renderer bundle `0.1.0` of the `renderer-bundle` branch, the real helper renders a flowchart and a sequence diagram with 0 CSP violations (`test.sh --renderer-dir`). Status: `PASS`. CI runs this check when the bundle is in `helper/Resources/renderer/`.
   - Remaining action: each Mermaid upgrade must run the same check again (a renderer test under the CSP).
 - R-03: Ad-hoc signature of the bundle. If Homebrew changes the executable after the build (relocation), the ad-hoc bundle signature becomes invalid. The formula test must run `codesign --verify` on the installed bundle.
+  - **Status: Resolved for source builds (2026-12-12).** The formula test runs `codesign --verify --strict`. A local `brew install --build-from-source` and `brew test` passed (ADR-005, "Local formula check"). Not tested yet: a bottle (possible only after the repository is public, D-21).
 - R-06: macOS 26 runners. The bottle must be built on macOS 26 (D-18). A first CI run must confirm that GitHub Actions has a hosted macOS 26 arm64 runner.
 - R-04: Command Line Tools on GitHub Actions runners. CI must build with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. A first CI run must confirm that the hosted macOS runners have the Command Line Tools.
 - R-05: Start of an AppKit bundle executable outside LaunchServices. ADR-007 starts the executable directly with pipes. A prototype must confirm that the window, `WKWebView` and "no focus on update" (REQ-35) operate in this mode.
   - **Status: Partly resolved (2026-12-12).** Confirmed: the direct start with pipes, `Bundle.main`, the activation policy `accessory`, the window, `WKWebView`, the scheme handlers, the JavaScript round trip, and the stop when stdin closes (less than 30 ms).
-  - Not confirmed: "no focus on update". The helper stayed inactive and its window never became key. But the screen was locked during the run, and a locked screen also blocks an explicit activation (the positive control did not pass). Action: run `spike/run.sh` again with an unlocked screen. The positive control must show `PASS`.
+  - Not confirmed: "no focus on update". The helper stayed inactive and its window never became key. But the screen was locked during the run, and a locked screen also blocks an explicit activation (the positive control did not pass).
   - **Deferred (D-25).** The automatic tests of the real helper must include the focus check with a positive control. They must run on a machine with an unlocked console session (local run or CI).
+  - Helper tests (2026-12-12): `helper/scripts/test.sh` has the focus check with the positive control. Local run: the console was locked again, thus the result is `INCONCLUSIVE` (no focus events, the helper never active or key, but the control is not possible). The CI result is in the pull request of the helper. All other R-05 items are confirmed again with the real helper (direct start, `Bundle.main`, policy `accessory`, window, stop on stdin end-of-file in 5 ms, stop on parent death in approximately 1.2 s).
 
 ## 6. Decisions log
 
