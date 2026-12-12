@@ -9,8 +9,9 @@ public enum AceProtocol {
     public static let pageURL = "ace-app:///index.html"
 
     /// The message that the helper shows when it starts without `--stdio` (ADR-007).
+    /// It names the key binding and the command caption of ADR-012.
     public static let finderLaunchMessage =
-        "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and select AceMarkdownLive: Toggle Preview."
+        "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and push ⌘⌥M, or select \"Markdown Preview: Open in AceMarkdownLive\" in the Command Palette."
 }
 
 /// Values of the `preview_position` setting (ADR-008).
