@@ -63,6 +63,27 @@ flowchart LR
 - Each block element gets the attributes `data-source-line` and `data-source-line-end` from the markdown-it source map. Scroll synchronization uses these attributes (see ADR-004).
 - The bundle is built with `npm` and `esbuild`. The built files are in the repository (see ADR-006).
 
+Source files in `renderer/src/`:
+
+| File | Content |
+|---|---|
+| `markdown.js` | Markdown to HTML. No DOM. |
+| `scroll-math.js` | The mapping between lines and pixels (ADR-004). No DOM. |
+| `urls.js` | Image URL changes. No DOM. |
+| `sanitize.js` | DOMPurify configuration (ADR-010). |
+| `page.js` | `window.AceRenderer`, Mermaid, scroll synchronization, links. |
+| `page.css`, `index.html` | The page. |
+
+Versions (2026-12-12): markdown-it 15.0.3, markdown-it-footnote 4.0.0, markdown-it-task-lists 2.1.1, markdown-it-emoji 3.1.0 with the `gemoji` list, github-slugger 2.0.0, github-markdown-css 5.9.0, highlight.js 11.12.0 (all languages), mermaid 12.4.1, DOMPurify 3.5.1, yaml 2.9.1, esbuild 0.28.2. `package.json` pins exact versions. The lockfile is in the repository.
+
+Decisions for GitHub fidelity:
+
+- GitHub alerts, front matter, one-tilde strikethrough and heading IDs are our own small rules. Reason: the available plugins do not agree with GitHub. For example, a GitHub alert needs the marker alone on its line, and it must be at the top level.
+- A heading ID uses the shortcode name of an emoji (`## :rocket: Start` gives `rocket-start`), as GitHub does.
+- Raw HTML uses the GFM "disallowed raw HTML" filter. Thus, `<script>`, `<style>` or `<iframe>` show as text, and an unclosed tag does not remove the rest of the document.
+- Autolinks: URLs with a scheme, `www.` and email addresses. A bare domain is not a link.
+- `mermaid.js` is the prebuilt file `dist/mermaid.min.js`, joined before our code. This is the file that the spike verified (R-02).
+
 ## 3. Repository layout
 
 Status: Confirmed (2026-12-12).
@@ -206,7 +227,7 @@ Status: Confirmed (2026-12-12).
 | `type` | Fields | Description |
 |---|---|---|
 | `ready` | `protocol: int`, `version: str`, `renderer_version: str` | The reply to `hello`. |
-| `rendered` | `rev: int`, `view_id: int`, `ms: int` | The renderer applied this `rev` to the page. `ms` is the render time. |
+| `rendered` | `rev: int`, `view_id: int`, `ms: int` | The renderer is done with this `rev`. `ms` is the render time. It is also sent after a failed render (see "Render failure"). |
 | `scroll` | `view_id: int`, `line: float` | The preview top line, after a user scroll in the preview (ADR-004). |
 | `open` | `path: str`, `fragment: str \| null`, `view_id: int` | The user clicked a relative link to a `.md` file (ADR-009). `path` is absolute. |
 | `closed` | (none) | The user closed the preview window. The helper hides the window. It does not stop. |
@@ -221,6 +242,7 @@ Status: Confirmed (2026-12-12).
 - `rev` is one counter for each package session. It increases by one for each `render`, for all views. Thus, the order is also correct when the user changes the view.
 - The helper ignores a `render` with a `rev` that is not larger than the last `rev` that it received.
 - The renderer can render asynchronously (Mermaid). Before it changes the page, it compares its `rev` with the last received `rev`. If a newer `rev` arrived, it discards its result.
+- Render failure: if the render of the newest `rev` fails, the page sends `error` and then `rendered` with `error: true` (ADR-011). Thus, the package sends the next `render` without the 2 second delay. The page keeps the previous content. The package does not read the field `error`, and `protocol` does not change.
 - The package ignores a `scroll` or `open` event with a `view_id` that is not the view that the preview shows now.
 
 #### Debounce and flow control
@@ -295,6 +317,14 @@ Status: Confirmed (2026-12-12).
 - If the line is before the first anchor, `y = 0`. If the line is after the last anchor, `y` is the maximum scroll position.
 - The preview scrolls with `window.scrollTo` and no animation.
 
+Implementation (`scroll-math.js`):
+
+- The anchors become one list of points `(line, y)`. Both values never decrease. The two directions use this list. Thus, they are inverse.
+- Innermost rule: a container gives a point only for a line that no inner anchor contains.
+- Some blocks do not render in source order (a footnote that the file defines in the middle). The list does not include them.
+- An HTML block element can contain later Markdown blocks (`<details>`). Its anchor ends at the top of the first of these blocks.
+- A code block has the attribute `data-code-line` (the source line of its first code line). The line height is the measured content height divided by the number of code lines.
+
 #### Preview position to editor line
 
 - The renderer listens for scroll events. It sends not more than one `scroll` for each animation frame.
@@ -304,14 +334,22 @@ Status: Confirmed (2026-12-12).
 #### Loop and jitter prevention
 
 - Programmatic scrolls do not send events:
-  - Preview: after a programmatic `scrollTo(y_target)`, the renderer ignores scroll events for 200 ms if `abs(scrollY - y_target) < 2` px.
+  - Preview: after a programmatic `scrollTo(y_target)`, the renderer ignores each scroll event with `abs(scrollY - y_target) < 2` px until a user input event occurs. There is no time limit, because an occluded window delivers events late.
   - Editor: after `set_viewport_position`, the package reads `view.viewport_position()` at once and stores it as the last value. Thus, the next poll sees no change.
 - Leader rule: the side with the last user scroll is the leader for 300 ms. During this time, the other side does not send `scroll`.
 - Dead band: a side does not send a change of less than 0.05 lines.
+- Page details: user input events are `wheel`, `keydown`, `pointerdown` and `touchstart`. A fragment link click is also user input.
+- Page details: the browser also scrolls, for example when the content shrinks and it limits the position. A scroll event is from the browser if the layout (document height or window size) changed and there was no user input in the last 500 ms. Then the page does not send `scroll` and applies the editor line again.
+- Page details: all other scroll events are from the user. A scroll bar drag gives no input event in WebKit. Thus, a scroll with an unchanged layout must count as a user scroll (REQ-42). The first user scroll clears the programmatic target.
+- Page details: if `scrollToLine` arrives while the preview is the leader, the page applies it at the end of the 300 ms. A new user scroll cancels it. Thus, the last editor position is not lost.
+- Page details: a user scroll also changes the line that the page keeps for the next `render`.
+- The `scroll` message is sent on the next frame, or after 100 ms if the window produces no frames.
 - No smooth scroll animation on either side. An animation makes intermediate positions, and these can cause feedback.
 
 #### Content updates
 
+- The page builds the anchor table when it needs it, not on each frame. A `ResizeObserver`, an image load, a window resize or a change of the document height makes the table invalid.
+- An open `<details>` element stays open after a `render` of the same view.
 - After each `render`, the renderer does not keep the pixel position. It scrolls to the last editor line that it received. Thus, the preview stays aligned when content above the viewport changes height. This scroll is programmatic and does not send an event.
 - When Mermaid or an image changes the layout after the render, the renderer applies the last editor line again, but only if the preview is not the leader.
 - When the shown view changes, `render` contains the field `line`. The renderer uses it for the first paint.
@@ -521,7 +559,7 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
 - Mermaid uses `securityLevel: "strict"`. Do not use `"sandbox"`: it renders into an `iframe`, and `frame-src 'none'` blocks it.
 - The helper calls the renderer with `callAsyncJavaScript`. The page CSP does not apply to script that the native code injects. Thus, this call operates under `script-src ace-app:`.
 - When the setting `block_remote_images` changes, the helper loads the page again with the new header. Then it applies the last `render` and the last `scroll`.
-- When remote images are blocked, the renderer also changes each remote `<img>` into a placeholder that shows the `alt` text. The CSP is the protection. The placeholder only gives a better view.
+- When remote images are blocked, the renderer also changes each remote `<img>` into a placeholder that shows the `alt` text. The CSP is the protection. The placeholder only gives a better view. The page does not know the setting. It finds the blocked images from the `securitypolicyviolation` event.
 - The page has `<meta name="referrer" content="no-referrer">`. Remote image requests do not send a `Referer` header.
 
 #### App Transport Security
@@ -542,7 +580,16 @@ Evidence: `spike/README.md` and `spike/evidence/`. The prototype serves `index.h
 - Remote image requests have no `Referer` header.
 - With `block_remote_images: true`, all remote images are blocked, the server receives no request, and local `ace-file:` images still load.
 - `ace-file:` refuses a file that is not an image.
-- Each Mermaid upgrade must pass the same check (a renderer test under this CSP).
+- Each Mermaid upgrade must pass the same check (a renderer test under this CSP). This test is `npm --prefix renderer run test:webkit`.
+
+#### Sanitization (renderer)
+
+- DOMPurify 3.5.1 sanitizes the full HTML into an inert document. The page changes the image URLs there, then moves the nodes into the page. Thus, no resource loads before the change.
+- Removed elements: `script`, `style`, `link`, `meta`, `base`, `iframe`, `frame`, `frameset`, `object`, `embed`, `form`, `button`, `textarea`, `select`, `option`, `optgroup`, `dialog`, `template`, `math`, `svg` and each `input` that is not a checkbox. Checkboxes are always disabled.
+- Removed attributes: event handlers, `style`, `action`, `formaction`, `background`, `ping`, `autofocus`. Table alignment thus uses the attribute `align`.
+- `SANITIZE_NAMED_PROPS` adds the prefix `user-content-` to each `id` and `name`, as GitHub does. This prevents DOM clobbering, and a heading such as `## Title` keeps its ID. A link `#title` finds `user-content-title`.
+- The alert icons are SVG. The page adds them after sanitization. Thus, a document cannot supply an SVG that stays.
+- Mermaid output is not sanitized again. Mermaid `securityLevel: "strict"` sanitizes it.
 
 - Consequences: A malicious Markdown file cannot run code in the preview. With the default setting, a document with remote images causes network requests, as on GitHub (D-16).
 
@@ -558,6 +605,7 @@ Evidence: `spike/README.md` and `spike/evidence/`. The prototype serves `index.h
   - `renderer.js`: one file. It contains markdown-it, the plugins, DOMPurify, highlight.js, Mermaid and the renderer code.
   - `renderer.css`: the GitHub CSS (light), the highlight.js GitHub theme and the page CSS.
   - `VERSION`: one line with the renderer version. The helper sends it as `renderer_version` in `ready`.
+  - `LICENSES.txt`: the license texts of the libraries in the bundle (added by `renderer-bundle`; the licenses require this).
 - The bundle has no fonts. The GitHub CSS uses system fonts.
 - The helper serves the page as `ace-app:///index.html`. It sets the Content Security Policy as an HTTP header (ADR-010).
 
@@ -567,7 +615,7 @@ The page defines one global object, `window.AceRenderer`. The helper calls it wi
 
 | Call | Description |
 |---|---|
-| `AceRenderer.render({rev, viewId, text, baseDir, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
+| `AceRenderer.render({rev, viewId, text, baseDir, repoRoot, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `repoRoot` is optional: the root folder of the git repository that contains `baseDir`, or `null`. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
 | `AceRenderer.scrollToLine(line)` | Scroll to the editor line (ADR-004). This scroll is programmatic. It sends no `scroll` event. |
 | `AceRenderer.version` | The renderer version (a string). |
 
@@ -580,7 +628,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 | `type` | Fields | Description |
 |---|---|---|
 | `pageReady` | `version` | The page loaded. The helper sends `render` only after this message. |
-| `rendered` | `rev`, `viewId`, `ms` | The page shows this `rev`. The helper sends `rendered` to the package. |
+| `rendered` | `rev`, `viewId`, `ms`, `error` (optional) | The page is done with this `rev`. `error: true` means that the render failed. The helper sends `rendered` to the package. |
 | `scroll` | `viewId`, `line` | A user scroll in the preview (ADR-004). The helper sends `scroll` to the package. |
 | `link` | `viewId`, `href` | The user clicked a link that is not a fragment in the same document. `href` is the raw value of the attribute. |
 | `log` | `level`, `message` | The helper writes it to stderr. |
@@ -589,7 +637,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 #### Links
 
 - The page intercepts each click on an `a` element. It calls `preventDefault()`.
-- A fragment in the same document (`#name`): the page scrolls to the heading. This is a user scroll. It sends `scroll`.
+- A fragment in the same document (`#name`): the page scrolls to the element with the ID `user-content-name` (ADR-010). This is a user scroll. It sends `scroll`.
 - All other links: the page sends `link`. The helper resolves `href` against `base_dir` and applies ADR-009.
 - The helper `WKNavigationDelegate` also cancels each navigation away from `ace-app:///index.html`. This is a second protection.
 
@@ -598,6 +646,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 - The page changes the `src` of each local image to an `ace-file:` URL: `ace-file://` followed by the absolute path, percent-encoded.
 - markdown-it encodes URLs. The page decodes the URL one time before it encodes the path. Without this step, a space becomes `%2520` (spike finding).
 - A relative path is relative to `baseDir`. If `baseDir` is `null` (unsaved buffer), the page does not show relative images.
+- A path that starts with `/` is relative to `repoRoot`, as for links (ADR-009) and as on GitHub. Without `repoRoot`, it is an absolute file system path. The helper gives `repoRoot` with the same rule that it uses for links.
 - The helper serves only image files from `ace-file:` (ADR-010).
 
 #### Testable core
@@ -616,6 +665,8 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 | `npm --prefix renderer run build` | `renderer-bundle` | Write the bundle to `helper/Resources/renderer/`. |
 | `npm --prefix renderer test` | `renderer-bundle` | Run the snapshot tests. |
 | `npm --prefix renderer run snapshots` | `renderer-bundle` | Write the snapshots again. |
+| `npm --prefix renderer run build:check` | `renderer-bundle` | Fail if the committed bundle is different from a new build (`make bundle-check`). |
+| `npm --prefix renderer run test:webkit` | `renderer-bundle` | Run the committed bundle in `WKWebView` under the ADR-010 CSP. Needs a macOS GUI session and only the Command Line Tools. |
 | `helper/scripts/build.sh [--clt]` | `helper-app` | Build `build/AceMarkdownLive Preview.app`. `--clt` uses only the Command Line Tools. |
 | `helper/scripts/test.sh` | `helper-app` | Run the automatic helper checks (protocol, window, focus, images, links). |
 
@@ -640,7 +691,8 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 
 ## 6. Tests
 
-- Renderer: Markdown fixtures in `tests/fixtures/`, with expected HTML snapshots.
+- Renderer: Markdown fixtures in `tests/fixtures/`, with expected HTML snapshots. Unit tests of the scroll mapping and of the image URLs (Node.js).
+- Renderer in WebKit: `renderer/test/webkit/` loads the committed bundle from a custom URL scheme with the ADR-010 CSP. It examines sanitization, images, Mermaid, links and scroll synchronization. The window is off screen. It writes snapshots (PNG) to `renderer/.build/`.
 - Fidelity: a manual check of each fixture against the GitHub rendering.
 - Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
 - Helper: protocol tests in CI.
