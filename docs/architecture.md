@@ -1,6 +1,6 @@
 # AceMarkdownLive: Architecture
 
-Status: Draft for v1. Last update: 2026-12-12.
+Status: Draft for v1. Last update: 2026-12-12 (spike results in ADR-007 and ADR-010).
 
 This document uses ASD-STE100 Simplified Technical English.
 The ADRs in section 4 record each architecture decision.
@@ -90,8 +90,11 @@ Status: Confirmed (2026-12-12).
 ├── tests/
 │   ├── fixtures/                  # Markdown fixtures and expected HTML snapshots.
 │   └── plugin/                    # Unit tests for the pure Python modules.
+├── spike/                         # Throwaway prototype for R-01, R-02, R-05. Temporary. See spike/README.md.
 └── build/                         # Build output. Not in git.
 ```
+
+- `spike/` is temporary. Remove it when the helper has its own automatic tests for the same checks.
 
 ### 3.1 Package Control packaging
 
@@ -418,6 +421,17 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 - Without `--stdio`, the helper does not use the protocol. If the user opens the application in Finder, it shows: "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and select AceMarkdownLive: Toggle Preview." Then it stops.
 - `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The formula test uses it.
 
+#### Verification with the spike (2026-12-12, R-05)
+
+Evidence: `spike/README.md`. The test driver starts the bundle executable with `subprocess.Popen` and pipes, as above.
+
+- Confirmed: `Bundle.main` is the `.app` bundle. The bundle ID and the `Info.plist` keys are available. `LSUIElement` and the activation policy `accessory` operate. `ready` arrives in approximately 400 ms.
+- Confirmed: the window shows, and `WKWebView` renders. The scheme handlers, `callAsyncJavaScript` and `WKScriptMessageHandler` operate.
+- Confirmed: when stdin closes, the helper stops in less than 30 ms.
+- `show` uses `orderFrontRegardless()`. It does not call `NSApp.activate`. During `show` and 5 updates, the app stayed inactive and the window never became key or main.
+- Not confirmed: the screen was locked during the run. A locked screen also blocks an explicit activation. Thus, the focus result is weak. The spike must run again with an unlocked screen (R-05 in `docs/requirements.md`).
+- The helper must observe `NSApplication.didBecomeActiveNotification` and `NSWindow.didBecomeKeyNotification` in debug builds and write a `log` message. This makes a focus change visible in tests.
+
 #### Upgrade while the helper runs
 
 - `brew upgrade` can remove the old version folder while the old helper runs. The process continues, but it cannot read files from the removed bundle.
@@ -468,7 +482,7 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 
 ### ADR-010: Security of the rendered document
 
-- Status: Accepted (2026-12-12). Content Security Policy updated for D-16 (2026-12-12).
+- Status: Accepted (2026-12-12). Content Security Policy updated for D-16 (2026-12-12). Verified with the spike (2026-12-12).
 - Decision:
   - DOMPurify removes scripts, event handlers and unsafe elements.
   - The web view page has a strict Content Security Policy.
@@ -481,6 +495,7 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 - `ace-file:` serves local images. It serves a file only if the file extension is one of: `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `bmp`, `ico`, `svg`. For all other files, it returns an error.
 - An SVG file in an `<img>` element cannot run scripts.
 - The renderer changes each relative image path to an `ace-file:` URL, relative to `base_dir`.
+- markdown-it gives an encoded URL (for example `img%20dir/a.png`). The renderer decodes the relative path one time, then encodes the full path one time. Otherwise the path is encoded two times (`%2520`), and the image does not load (spike finding, 2026-12-12).
 
 #### Content Security Policy
 
@@ -503,6 +518,8 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 - Policy with `block_remote_images: true` (REQ-73): the same, but `img-src ace-app: ace-file: data:`.
 - `style-src 'unsafe-inline'` is necessary because Mermaid adds `<style>` elements and `style` attributes to its SVG. Scripts stay blocked. DOMPurify removes `<style>` elements and `style` attributes from the document HTML.
 - `script-src` does not contain `'unsafe-inline'` or `'unsafe-eval'`. See R-02 in `docs/requirements.md`.
+- Mermaid uses `securityLevel: "strict"`. Do not use `"sandbox"`: it renders into an `iframe`, and `frame-src 'none'` blocks it.
+- The helper calls the renderer with `callAsyncJavaScript`. The page CSP does not apply to script that the native code injects. Thus, this call operates under `script-src ace-app:`.
 - When the setting `block_remote_images` changes, the helper loads the page again with the new header. Then it applies the last `render` and the last `scroll`.
 - When remote images are blocked, the renderer also changes each remote `<img>` into a placeholder that shows the `alt` text. The CSP is the protection. The placeholder only gives a better view.
 - The page has `<meta name="referrer" content="no-referrer">`. Remote image requests do not send a `Referer` header.
@@ -510,6 +527,22 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 #### App Transport Security
 
 - App Transport Security blocks `http` loads in `WKWebView` by default. GitHub shows `http` images through its `https` image proxy. To show the same result, `Info.plist` sets `NSAppTransportSecurity` > `NSAllowsArbitraryLoadsInWebContent` to `true`. This affects only the web view. The CSP controls which loads the page can do.
+
+- ATS does not apply to IP addresses. Thus, a test with `http://127.0.0.1` only cannot prove the ATS setting. Tests must also use a host name.
+
+#### Verification with the spike (2026-12-12, R-01 and R-02)
+
+Evidence: `spike/README.md` and `spike/evidence/`. The prototype serves `index.html` from a `WKURLSchemeHandler` with the policy above as an HTTP header.
+
+- The CSP header from the scheme handler is enforced. `eval` and `new Function` fail with `EvalError`.
+- `mermaid@12.4.1` (`dist/mermaid.min.js`) renders a flowchart and a sequence diagram. There are 0 CSP violations. The policy does not change.
+- Without `'unsafe-inline'` in `style-src`, Mermaid causes 71 `style-src` violations, and the diagrams are broken. Thus, `'unsafe-inline'` for styles is necessary.
+- With the ATS key, `http` images from `127.0.0.1`, from a qualified host name and from a remote server load. `currentSrc` stays `http:`. WebKit does not upgrade the request to `https`.
+- Without the ATS key (control bundle), `http` images from host names do not load. Thus, `NSAllowsArbitraryLoadsInWebContent` is necessary.
+- Remote image requests have no `Referer` header.
+- With `block_remote_images: true`, all remote images are blocked, the server receives no request, and local `ace-file:` images still load.
+- `ace-file:` refuses a file that is not an image.
+- Each Mermaid upgrade must pass the same check (a renderer test under this CSP).
 
 - Consequences: A malicious Markdown file cannot run code in the preview. With the default setting, a document with remote images causes network requests, as on GitHub (D-16).
 
