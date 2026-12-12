@@ -1,0 +1,11 @@
+{
+    // Position of the preview window: "free", "attach_right" or "attach_left".
+    "preview_position": "free",
+
+    // true: the preview does not load "http" and "https" images.
+    "block_remote_images": false,
+
+    // Path of the helper (the .app bundle or its executable). Use it only if
+    // the package does not find the helper.
+    "helper_path": null
+}

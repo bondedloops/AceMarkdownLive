@@ -99,6 +99,7 @@ Status: Confirmed (2026-12-12).
 │   ├── ace_markdown_live/         # Pure Python modules: protocol, helper process, scroll mapping.
 │   ├── AceMarkdownLive.sublime-settings
 │   ├── AceMarkdownLive.sublime-commands
+│   ├── Default.sublime-keymap
 │   └── Main.sublime-menu
 ├── helper/                        # Swift package for the preview helper.
 │   ├── Package.swift              # SwiftPM. Deployment target macOS 26. No XCTest.
@@ -117,7 +118,7 @@ Status: Confirmed (2026-12-12).
 ├── .github/workflows/ci.yml       # CI: helper build with the Command Line Tools, helper tests, renderer bundle check.
 ├── tests/
 │   ├── fixtures/                  # Markdown fixtures and expected HTML snapshots.
-│   └── plugin/                    # Unit tests for the pure Python modules.
+│   └── plugin/                    # Package tests, fake helper and the `make run` driver.
 └── build/                         # Build output. Not in git.
 ```
 
@@ -256,13 +257,14 @@ Status: Confirmed (2026-12-12).
 - The package uses a trailing debounce of 50 ms after the last change. During continuous typing, it sends a `render` at least each 250 ms. Thus, the preview updates while the user types (REQ-31).
 - Not more than one `render` is in flight. The package sends the next `render` only after it receives `rendered` for the previous `rev`, or after 2 seconds.
 - The writer thread keeps only the newest pending `render` and the newest pending `scroll`. It discards older pending messages of the same type.
+- If the writer thread cannot encode a message (for example a non-finite number or a value that JSON does not have), it writes a log entry and drops only that message. stdin stays open and the thread continues. Only a write error on the pipe stops the writer thread.
 
 #### Large buffers
 
 - The package always sends the full buffer text. A pipe transfers 1 MB in a few milliseconds. The writer thread does the write, so a large write does not block the UI thread.
 - The debounce delay increases with the buffer size:
 
-  | Buffer size | Debounce |
+  | Buffer size (UTF-8 bytes) | Debounce |
   |---|---|
   | Up to 200 KB | 50 ms (maximum wait 250 ms) |
   | 200 KB to 2 MB | 300 ms (maximum wait 1 s) |
@@ -380,6 +382,15 @@ Implementation (`scroll-math.js`):
   - Sync of the cursor position only. REQ-41 needs scroll synchronization without a cursor change.
   - `on_selection_modified` as a scroll signal. The mouse wheel does not change the selection.
 
+#### Package implementation decisions (2026-12-12)
+
+- The package applies the leader rule to incoming messages also. It ignores a `scroll` from the helper if the user scrolled the editor in the last 300 ms. This is a second protection against an echo.
+- A change of the editor position during the 300 ms after a helper `scroll` sends no `scroll`. The package stores the position.
+- When the shown view changes, the package stores the new position and does not send `scroll`. The `render` field `line` gives the position to the helper.
+- For the last source line, `y_next` is the layout position of the end of the buffer plus one line height.
+- If the helper sends a `line` equal to or larger than the line count, the editor scrolls to its bottom.
+- A `rendered` message with `error: true` (optional field, the render failed) releases the render slot as each `rendered` does. The package writes one console line. It does not send the same text again. The next change sends a new `render`.
+
 ### ADR-005: Distribution of the helper as a Homebrew formula with bottles
 
 - Status: Accepted (2026-12-12). Verification findings added (2026-12-12).
@@ -466,7 +477,7 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 - Status: Accepted (2026-12-12).
 - Context: The Homebrew build must not need Node.js.
 - Decision: Commit the built renderer files to `helper/Resources/renderer/`. Keep the source and the lockfile in `renderer/`. The target `make bundle` builds the files again.
-- Consequences: CI must make sure that the committed bundle is the same as a new build (`make bundle-check`).
+- Consequences: CI must make sure that the committed bundle is the same as a new build (`make bundle-check`). The check compares in memory and does not change the working tree (entry point `npm --prefix renderer run build:check`, owner `renderer-bundle`).
 
 ### ADR-007: The package finds and starts the helper
 
@@ -593,6 +604,15 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
   - Fragment in the same document: the web view scrolls to the heading.
   - `http` and `https` link: the helper opens the default browser.
   - Other local file: the helper opens it with the default application.
+
+#### Heading search in the package (2026-12-12)
+
+- The package finds the heading for a fragment in the text of the opened view. It does not use the renderer.
+- It reads ATX headings and setext headings. It ignores fenced code blocks, indented code blocks, front matter and HTML comments.
+- It makes the slug with the GitHub rules: remove inline Markdown syntax and HTML tags, change to lower case, remove all characters that are not letters, numbers, marks, `_`, `-` or space, then change each space to `-`. A second heading with the same slug gets `-1`, the next one `-2`.
+- The match is not sensitive to case. The package decodes percent encoding and removes a `user-content-` prefix.
+- If no heading matches, it looks for an HTML `id` or `name` attribute with the same value. If it finds nothing, it opens the file and shows a status message.
+- If the file does not exist, the package does not make an empty view. It shows a status message.
 
 #### Implementation and safety rules (2026-12-12)
 
@@ -803,6 +823,15 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 
 - Each sub-agent changes only its own files and its own sections in `docs/`. The lead agent merges the pull requests and resolves conflicts in `docs/`.
 
+#### Package modules (2026-12-12)
+
+- `plugin/AceMarkdownLive.py` contains only the Sublime Text code: commands, listeners and the host adapter.
+- `plugin/ace_markdown_live/` contains the logic. It does not import `sublime`: `session` (state machine), `process` (child process and threads), `protocol`, `debounce`, `scrollmath`, `headings`, `discovery`, `restart`, `messages`.
+- All session state changes occur on the UI thread. The reader threads give each message to the UI thread with `sublime.set_timeout`. Only the writer queue uses a lock.
+- The large-buffer limits of ADR-003 are in bytes of UTF-8. 1 KB is 1024. The package measures the bytes when the shown view changes and at each `render`. Between these, it multiplies `view.size()` by the last bytes for each character. Reason: to encode the buffer on each key press is too slow.
+- The package shows a mismatch dialog one time. After that, the next failure shows only a status message.
+- Key bindings: the package sets no key binding. `Default.sublime-keymap` contains a commented example. Reason: a default binding can conflict with the bindings of the user or of a different package.
+
 ## 5. Performance
 
 - The package sends a `render` message after a debounce delay (50 ms for typical files). The delay increases for large buffers (ADR-003).
@@ -818,6 +847,8 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Renderer in WebKit: `renderer/test/webkit/` loads the committed bundle from a custom URL scheme with the ADR-010 CSP. It examines sanitization, images, Mermaid, links and scroll synchronization. The window is off screen. It writes snapshots (PNG) to `renderer/.build/`. The test has an `eval` probe that causes one `script-src eval` violation on purpose. Each other script violation fails the test. WebKit can report a blocked URL more than one time (macOS 26 CI runner). Thus, the test compares the set of blocked URLs, not the number of violations.
 - Fidelity: a manual check of each fixture against the GitHub rendering.
 - Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
+- Package integration: the tests in `tests/plugin/` start a fake helper (`tests/plugin/fake_helper.py`) with the real process and thread code. They also load `AceMarkdownLive.py` with stub `sublime` modules, import the built `.sublime-package`, and compare the used API names with the `sublime.py` of an installed Sublime Text. The tests do not run inside the Sublime Text plugin host.
+- Package with the real helper: `tests/plugin/test_real_helper.py` drives the package session against the built helper and renderer (handshake, `render` and `rendered`, stale `rev`, no scroll echo, `quit`). It is skipped if `build/AceMarkdownLive Preview.app` does not exist. Thus, `make test` runs it after `make helper`. `ACE_HELPER_APP` and `ACE_RENDERER_DIR` select a different app or renderer. The test shows the preview window for some seconds.
 - Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.
 - Build: a CI build with only the Command Line Tools (ADR-005).
 - CI (`.github/workflows/ci.yml`): the helper job (build and `test.sh`), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
@@ -835,20 +866,20 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 
 ## 7. Makefile targets
 
-The `Makefile` is not created yet. It must have these targets. Each target has a `##` comment. `help` prints the targets with these comments.
+The `Makefile` has these targets. Each target has a `##` comment. `help` prints the targets with these comments.
 
 | Target | Description |
 |---|---|
 | `help` | Default target. Show all targets with their `##` descriptions. |
 | `setup` | Install the development dependencies (`npm ci` in `renderer/`). |
 | `bundle` | Build the renderer bundle into `helper/Resources/renderer/`. |
-| `bundle-check` | Build the renderer bundle again and fail if it is different from the committed files. |
+| `bundle-check` | Fail if the committed renderer bundle is different from a new build (`npm --prefix renderer run build:check`). It writes no file in the working tree. |
 | `helper` | Build `build/AceMarkdownLive Preview.app` with SwiftPM (release configuration). |
 | `helper-clt` | Build the helper with `DEVELOPER_DIR=/Library/Developer/CommandLineTools` to prove that Xcode is not necessary. |
 | `package` | Make `build/AceMarkdownLive.sublime-package` from `plugin/`. |
 | `dev-install` | Link `plugin/` into the Sublime Text `Packages` folder as `AceMarkdownLive`. |
 | `dev-uninstall` | Remove the link that `dev-install` made. |
-| `run` | Build the helper and start it with a fixture file, for a manual check without Sublime Text. |
+| `run` | Build the helper and start it with a fixture file (`FILE=...`), for a manual check without Sublime Text. It uses the package protocol code. |
 | `test` | Run all tests that do not need Xcode (`test-renderer`, `test-plugin`). |
 | `test-renderer` | Render the fixtures and compare them with the HTML snapshots. |
 | `test-plugin` | Run the unit tests of the pure Python modules. |
@@ -859,4 +890,8 @@ The `Makefile` is not created yet. It must have these targets. Each target has a
 | `brew-test` | Install the formula from a local tap with `--build-from-source`, then run `brew test` and `brew audit`. |
 | `clean` | Remove `build/` and other generated files. |
 
+- A target that uses a file of a different component stops with a message if that file does not exist.
+- Version contract (2026-12-12): the root file `VERSION` (owner `helper-app`, ADR-005) is the only source of the version. `make dist` and `make brew-test` read the archive name from it. The `Makefile` has no copy. The package keeps `__version__` in `plugin/ace_markdown_live/__init__.py`, because the installed package does not contain the root file. A package test and `helper/scripts/test.sh` fail if the two values are different.
+- `lint` skips a linter that is not installed and reports the skip.
+- `brew-test` installs the formula from the local tap `local/ace-test` and removes it after the test.
 - Note: the bundle name has a space. The `Makefile` must put each path with the bundle name in quotes. A `make` target name must not contain the bundle name.
