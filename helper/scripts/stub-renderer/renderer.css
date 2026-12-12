@@ -1,0 +1,5 @@
+/* Test stub only. Each source line is one block of 40 px. Thus, line N starts at y = N * 40. */
+html, body { margin: 0; padding: 0; font: 14px -apple-system, sans-serif; }
+#content { margin: 0; padding: 0; }
+#content > .line { height: 40px; margin: 0; padding: 0 8px; line-height: 40px; overflow: hidden; white-space: nowrap; }
+#content img { max-height: 36px; vertical-align: middle; }

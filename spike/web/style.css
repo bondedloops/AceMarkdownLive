@@ -1,8 +1,0 @@
-body { font: 15px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; margin: 16px 24px; color: #1f2328; background: #fff; }
-#status { font: 12px ui-monospace, Menlo, monospace; color: #59636e; border-bottom: 1px solid #d1d9e0; padding-bottom: 4px; margin-bottom: 8px; }
-h1 { border-bottom: 1px solid #d1d9e0; padding-bottom: .3em; }
-.mermaid-box { border: 1px solid #d1d9e0; margin: 8px 0; padding: 8px; }
-.mermaid-box svg { max-height: 300px; }
-.imgrow { display: flex; gap: 12px; flex-wrap: wrap; }
-.imgrow figure { margin: 0; border: 1px dashed #d1d9e0; padding: 4px; font: 11px ui-monospace, Menlo, monospace; }
-.imgrow img { display: block; width: 96px; height: 96px; object-fit: contain; background: #f6f8fa; }
