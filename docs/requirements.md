@@ -128,6 +128,7 @@ The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-1
 - R-05: Start of an AppKit bundle executable outside LaunchServices. ADR-007 starts the executable directly with pipes. A prototype must confirm that the window, `WKWebView` and "no focus on update" (REQ-35) operate in this mode.
   - **Status: Partly resolved (2026-12-12).** Confirmed: the direct start with pipes, `Bundle.main`, the activation policy `accessory`, the window, `WKWebView`, the scheme handlers, the JavaScript round trip, and the stop when stdin closes (less than 30 ms).
   - Not confirmed: "no focus on update". The helper stayed inactive and its window never became key. But the screen was locked during the run, and a locked screen also blocks an explicit activation (the positive control did not pass). Action: run `spike/run.sh` again with an unlocked screen. The positive control must show `PASS`.
+  - **Deferred (D-25).** The automatic tests of the real helper must include the focus check with a positive control. They must run on a machine with an unlocked console session (local run or CI).
 
 ## 6. Decisions log
 
@@ -157,3 +158,5 @@ The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-1
 | D-22 | 2026-12-12 | For users without the Command Line Tools: a note in the README and in `usage.md`, and the "helper not found" dialog suggests `xcode-select --install`. (Closes Q-07.) | User decision. |
 | D-23 | 2026-12-12 | License: MIT. | User decision. |
 | D-24 | 2026-12-12 | The user cannot test prototypes manually. Each prototype and each test must verify itself automatically and give evidence (logs, snapshots). | User constraint. |
+| D-25 | 2026-12-12 | Merge the spike (PR #1). Defer the "no focus" check (R-05) to the automatic tests of the real helper. | User decision. The console was locked during the spike runs. |
+| D-26 | 2026-12-12 | Build the v1 components in parallel: `renderer-bundle` (sonnet), `helper-app` (opus), `st-plugin` (sonnet). Each has its own worktree, branch and PR. The interface between the helper and the renderer is ADR-011. | User decision. |
