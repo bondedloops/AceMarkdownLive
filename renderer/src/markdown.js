@@ -158,12 +158,18 @@ function alertRule(state) {
   }
 }
 
+/** The icon of an alert type, or ''. The page adds it after sanitization. */
+export function alertIcon(type) {
+  if (!Object.hasOwn(ALERTS, type)) return '';
+  const [, icon, path] = ALERTS[type];
+  return `<svg class="octicon ${icon} mr-2" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${path}</svg>`;
+}
+
 function renderAlertOpen(tokens, idx) {
   const token = tokens[idx];
   const { type } = token.meta;
-  const [title, icon, path] = ALERTS[type];
-  const svg = `<svg class="octicon ${icon} mr-2" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${path}</svg>`;
-  return `<div class="markdown-alert markdown-alert-${type}"${lineAttrs(token.map)}>\n<p class="markdown-alert-title">${svg}${title}</p>\n`;
+  const [title] = ALERTS[type];
+  return `<div class="markdown-alert markdown-alert-${type}"${lineAttrs(token.map)}>\n<p class="markdown-alert-title" data-alert="${type}">${title}</p>\n`;
 }
 
 // REQ-18: the same IDs as GitHub, with suffixes for duplicates.

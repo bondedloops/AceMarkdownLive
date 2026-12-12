@@ -45,7 +45,7 @@ A gist has no repository files. Thus, relative images do not show on GitHub.
 ## Known differences from GitHub
 
 - The preview does not link `#123`, `@user` or commit IDs. These links need a repository.
-- A path that starts with `/` is an absolute path on the disk. GitHub reads it from the repository root.
+- A path that starts with `/` starts at the root of the git repository, as on GitHub. Outside a repository, it is an absolute path on the disk.
 - Headings in raw HTML get no anchor ID.
 - There is no math support (see the requirements, section 4).
 - Custom emoji that are images on GitHub (for example `:octocat:`) show as text.

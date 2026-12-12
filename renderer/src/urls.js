@@ -13,8 +13,10 @@ function decodeSegment(segment) {
 /**
  * The URL that the page must use for an image source.
  * Returns null when the image cannot be shown (relative path, no base folder).
+ * A path that starts with "/" is relative to `repoRoot`, as for links (ADR-009).
+ * Without a repository, it is an absolute file system path.
  */
-export function imageUrl(src, baseDir) {
+export function imageUrl(src, baseDir, repoRoot) {
   const value = src.trim();
   if (!value) return null;
   if (value.startsWith('//')) return `https:${value}`;
@@ -23,7 +25,8 @@ export function imageUrl(src, baseDir) {
   if (!path) return null;
   if (!path.startsWith('/') && !baseDir) return null;
   // Decode one time, then encode one time. This prevents "%2520".
-  const full = (path.startsWith('/') ? '' : `${baseDir}/`) + path.split('/').map(decodeSegment).join('/');
+  const root = path.startsWith('/') ? repoRoot || '' : `${baseDir}/`;
+  const full = root + path.split('/').map(decodeSegment).join('/');
   const parts = [];
   for (const part of full.split('/')) {
     if (part === '' || part === '.') continue;
@@ -34,13 +37,13 @@ export function imageUrl(src, baseDir) {
 }
 
 /** The same for a `srcset` value. Candidates that cannot be shown are removed. */
-export function imageSrcset(srcset, baseDir) {
+export function imageSrcset(srcset, baseDir, repoRoot) {
   if (/^\s*data:/i.test(srcset)) return srcset;
   return srcset
     .split(',')
     .map((candidate) => {
       const [url, ...descriptor] = candidate.trim().split(/\s+/);
-      const rewritten = url ? imageUrl(url, baseDir) : null;
+      const rewritten = url ? imageUrl(url, baseDir, repoRoot) : null;
       return rewritten ? [rewritten, ...descriptor].join(' ') : null;
     })
     .filter(Boolean)

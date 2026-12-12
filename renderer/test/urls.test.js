@@ -23,6 +23,13 @@ test('an unsaved buffer shows no relative images', () => {
   assert.equal(imageUrl('a.png', null), null);
 });
 
+test('a path that starts with "/" uses the repository root', () => {
+  assert.equal(imageUrl('/docs/a.png', '/repo/sub', '/repo'), 'ace-file:///repo/docs/a.png');
+  assert.equal(imageUrl('/docs/a.png', null, '/repo'), 'ace-file:///repo/docs/a.png');
+  assert.equal(imageSrcset('/a.png 2x', '/repo/sub', '/repo'), 'ace-file:///repo/a.png 2x');
+  assert.equal(imageUrl('a.png', '/repo/sub', '/repo'), 'ace-file:///repo/sub/a.png');
+});
+
 test('srcset', () => {
   assert.equal(imageSrcset('a.png 1x, https://x/b.png 2x', '/d'), 'ace-file:///d/a.png 1x, https://x/b.png 2x');
   assert.equal(imageSrcset('a.png 1x', null), '');

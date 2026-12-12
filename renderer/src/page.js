@@ -5,7 +5,7 @@ import { imageUrl, imageSrcset } from './urls.js';
 import { buildPoints, lineToY, yToLine } from './scroll-math.js';
 
 /* global ACE_VERSION */
-const PROGRAMMATIC_MS = 200;
+const INPUT_MS = 500; // A scroll this soon after input is a user scroll.
 const LEADER_MS = 300;
 const DEAD_BAND = 0.05;
 
@@ -16,7 +16,9 @@ const state = {
   totalLines: 0,
   line: null, // The shared position: the last line from the editor or the user.
   lastSentLine: null,
-  target: null, // {y, until} of the last programmatic scroll.
+  target: null, // {y, at} of the last programmatic scroll.
+  lastInputAt: -Infinity,
+  geometry: '', // The layout at the last scroll that we examined.
   userScrollAt: -Infinity,
   deferTimer: null,
   deferred: false, // An editor line waits for the end of the user scroll.
@@ -92,13 +94,16 @@ const bounds = () => ({
 
 const previewIsLeader = () => performance.now() - state.userScrollAt < LEADER_MS;
 
+const geometry = () => `${document.documentElement.scrollHeight} ${window.innerWidth} ${window.innerHeight}`;
+
 function applyLine() {
   state.deferred = false;
   if (state.line === null) return;
   const y = lineToY(points(), state.line, bounds());
   window.scrollTo(window.scrollX, y);
   // Read back: the browser rounds and limits the position.
-  state.target = { y: window.scrollY, until: performance.now() + PROGRAMMATIC_MS };
+  state.target = { y: window.scrollY, at: performance.now() };
+  state.geometry = geometry();
 }
 
 function scrollToLine(line) {
@@ -127,12 +132,28 @@ function sendScroll() {
   post({ type: 'scroll', viewId: state.viewId, line });
 }
 
+function onInput() {
+  state.lastInputAt = performance.now();
+}
+
 function onScroll() {
+  const now = performance.now();
   const t = state.target;
-  // A scroll that ends at the programmatic target is our own.
-  if (t && Math.abs(window.scrollY - t.y) < 2) return;
+  // Our own scroll: at the programmatic target, and no input since then. There
+  // is no time limit, because a hidden window delivers events late.
+  if (t && state.lastInputAt <= t.at && Math.abs(window.scrollY - t.y) < 2) return;
+  const current = geometry();
+  const layoutChanged = current !== state.geometry;
+  state.geometry = current;
+  // The browser also scrolls (it limits the position when the layout changes).
+  // Without recent input, such a scroll is not from the user. A scroll with an
+  // unchanged layout is from the user: a scroll bar drag gives no input event.
+  if (layoutChanged && now - state.lastInputAt > INPUT_MS) {
+    if (!previewIsLeader()) applyLine();
+    return;
+  }
   state.target = null;
-  state.userScrollAt = performance.now();
+  state.userScrollAt = now;
   clearTimeout(state.deferTimer);
   state.deferred = false;
   if (sendPending) return;
@@ -145,19 +166,20 @@ function onScroll() {
 
 function onLayoutChange() {
   state.points = null;
-  if (!previewIsLeader()) applyLine();
+  if (previewIsLeader()) state.geometry = geometry();
+  else applyLine();
 }
 
 // ---- Images ------------------------------------------------------------------
 
 const blockedUrls = new Set();
 
-function rewriteImages(root, baseDir) {
+function rewriteImages(root, baseDir, repoRoot) {
   for (const el of root.querySelectorAll('img[src], source[src], video[src], audio[src], video[poster]')) {
     for (const name of ['src', 'poster']) {
       if (!el.hasAttribute(name)) continue;
       const original = el.getAttribute(name);
-      const url = imageUrl(original, baseDir);
+      const url = imageUrl(original, baseDir, repoRoot);
       if (url === original) continue;
       el.setAttribute(`data-original-${name}`, original);
       if (url) el.setAttribute(name, url);
@@ -165,7 +187,7 @@ function rewriteImages(root, baseDir) {
     }
   }
   for (const el of root.querySelectorAll('img[srcset], source[srcset]')) {
-    const value = imageSrcset(el.getAttribute('srcset'), baseDir);
+    const value = imageSrcset(el.getAttribute('srcset'), baseDir, repoRoot);
     if (value) el.setAttribute('srcset', value);
     else el.removeAttribute('srcset');
   }
@@ -224,13 +246,13 @@ function showDiagram(block, result, source) {
 
 // ---- Render ------------------------------------------------------------------
 
-async function render({ rev, viewId, text, baseDir, line }) {
+async function render({ rev, viewId, text, baseDir, repoRoot, line }) {
   if (rev <= state.latestRev) return;
   state.latestRev = rev;
   const started = performance.now();
   try {
     const body = sanitize(renderHtml(text));
-    rewriteImages(body, baseDir);
+    rewriteImages(body, baseDir, repoRoot);
 
     const cache = new Map();
     for (const block of body.querySelectorAll('div.mermaid-block')) {
@@ -266,6 +288,11 @@ async function render({ rev, viewId, text, baseDir, line }) {
     post({ type: 'rendered', rev, viewId, ms: Math.round(performance.now() - started) });
   } catch (error) {
     post({ type: 'error', message: `render ${rev}: ${error?.stack || error}` });
+    // Release the "in flight" slot of the package (ADR-003). The page keeps
+    // the previous content.
+    if (rev === state.latestRev) {
+      post({ type: 'rendered', rev, viewId, ms: Math.round(performance.now() - started), error: true });
+    }
   }
 }
 
@@ -278,7 +305,8 @@ function scrollToFragment(fragment) {
   } catch {
     /* keep the raw value */
   }
-  // A user scroll: clear the target, so that the scroll event sends the position.
+  // A user scroll: the scroll event must send the position.
+  onInput();
   state.target = null;
   if (!name) return window.scrollTo(window.scrollX, 0);
   const find = (id) => document.getElementById(id) || content.querySelector(`a[name="${CSS.escape(id)}"]`);
@@ -301,6 +329,9 @@ function onClick(event) {
 
 history.scrollRestoration = 'manual';
 window.addEventListener('scroll', onScroll, { passive: true });
+for (const type of ['wheel', 'keydown', 'pointerdown', 'touchstart']) {
+  window.addEventListener(type, onInput, { capture: true, passive: true });
+}
 window.addEventListener('resize', onLayoutChange);
 document.addEventListener('click', onClick);
 document.addEventListener('auxclick', onClick);

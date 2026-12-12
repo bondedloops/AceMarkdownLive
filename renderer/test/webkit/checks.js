@@ -219,5 +219,74 @@ for (let l = 0; l < 20000; l += 200) R.scrollToLine(l);
 const scrollMs = (performance.now() - started) / 100;
 check('large document: render, first anchor table, scroll', renderMs < 5000 && tableMs < 1000 && scrollMs < 16,
   `${Math.round(big.length / 1024)} KB: render ${renderMs} ms, first scroll ${tableMs} ms, next scrolls ${scrollMs.toFixed(1)} ms each`);
-check('no renderer error messages', (await messages('error')).length === 0, JSON.stringify(await messages('error')));
+// ---- Review findings on PR #2 ----
+const settle = () => sleep(400);
+const scrollCount = async () => (await messages('scroll')).length;
+const layout = () => void document.documentElement.scrollHeight;
+const paragraphs = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join('\n\n');
+const paragraphLines = paragraphs.split('\n').length;
+const dropLast = () => $$('p').slice(-5).forEach((p) => p.remove());
+await native('resize', { width: 800, height: 400 });
+await settle();
+
+// A scroll that the browser makes (no input, the layout changed) is not a user scroll.
+await render(paragraphs, { viewId: 20, line: paragraphLines - 6 });
+await settle();
+let n = await scrollCount();
+dropLast();
+layout();
+window.dispatchEvent(new Event('scroll'));
+await settle();
+check('a browser-made scroll sends no scroll (content shrinks)', (await scrollCount()) === n, (await scrollCount()) - n);
+
+await render(paragraphs, { viewId: 21, line: paragraphLines - 6 });
+await settle();
+n = await scrollCount();
+await native('resize', { width: 800, height: 600 });
+await settle();
+check('a window resize at the bottom sends no scroll and stays at the bottom',
+  (await scrollCount()) === n && Math.abs(window.scrollY + innerHeight - document.documentElement.scrollHeight) <= 1,
+  (await scrollCount()) - n);
+
+// With recent input, a scroll during a layout change is a user scroll.
+await render(paragraphs, { viewId: 22, line: 0 });
+await settle();
+n = await scrollCount();
+window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));
+dropLast();
+window.scrollTo(0, 500);
+await settle();
+check('wheel input: the scroll is sent, also if the layout changed', (await scrollCount()) === n + 1, (await scrollCount()) - n);
+
+// A late copy of a programmatic scroll event is ignored, without a time limit.
+await sleep(400);
+R.scrollToLine(40);
+await sleep(700);
+n = await scrollCount();
+window.dispatchEvent(new Event('scroll'));
+await settle();
+check('a late echo of a programmatic scroll is ignored', (await scrollCount()) === n, (await scrollCount()) - n);
+
+// A failed render releases the package's "in flight" slot.
+const renderedBefore = (await messages('rendered')).length;
+const errorsBefore = (await messages('error')).length;
+const failedRev = ++rev;
+await R.render({ rev: failedRev, viewId: 23, baseDir, line: null, text: { toString() { throw new Error('test failure'); } } });
+const failed = (await messages('rendered')).slice(renderedBefore);
+check('a failed render sends error and rendered with error: true',
+  failed.length === 1 && failed[0].rev === failedRev && failed[0].viewId === 23 && failed[0].error === true &&
+    (await messages('error')).length === errorsBefore + 1, JSON.stringify(failed));
+
+// A document cannot keep an SVG with the class of the alert icons.
+await render('<svg class="octicon"><image href="https://example.com/x.png"/><circle r="5"/></svg>\n\n> [!TIP]\n> text', { viewId: 24 });
+check('REQ-20 a user <svg class="octicon"> is removed; the alert icon stays',
+  $$('svg').length === 1 && $('.markdown-alert-title > svg.octicon path') && !$('svg image, svg circle'), $$('svg').length);
+
+// A path that starts with "/" is relative to the repository root, as for links.
+await render('![root](/images/blue.png)', { viewId: 25, baseDir: `${baseDir}/sub`, repoRoot: baseDir });
+await imagesDone();
+check('an absolute image path uses the repository root', $('img').naturalWidth === 120, $('img').src);
+
+check('no unexpected renderer error messages', (await messages('error')).length === errorsBefore + 1,
+  JSON.stringify(await messages('error')));
 return results;
