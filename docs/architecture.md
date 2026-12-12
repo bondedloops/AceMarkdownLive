@@ -4,7 +4,7 @@ Status: Draft for v1. Last update: 2026-12-12.
 
 This document uses ASD-STE100 Simplified Technical English.
 The ADRs in section 4 record each architecture decision.
-The `architect` sub-agent must complete the items with the status "Proposed".
+All ADRs have the status "Accepted". The open questions and risks are in `docs/requirements.md`, section 5.
 
 ## 1. Overview
 
@@ -25,8 +25,8 @@ flowchart LR
         R["Renderer bundle<br/>(markdown-it, GitHub CSS,<br/>highlight.js, Mermaid)"]
         W --> V --> R
     end
-    P -- "stdin: JSON lines<br/>(render, scroll, show)" --> H
-    H -- "stdout: JSON lines<br/>(ready, scroll, open)" --> P
+    P -- "stdin: JSON lines<br/>(hello, config, render, scroll, show, hide, quit)" --> H
+    H -- "stdout: JSON lines<br/>(ready, rendered, scroll, open, closed, log, error)" --> P
 ```
 
 ## 2. Components
@@ -39,16 +39,17 @@ flowchart LR
 - It sends the scroll position of the editor to the helper.
 - It receives scroll positions and link requests from the helper. It applies them to Sublime Text.
 - It identifies a Markdown view by the scope `text.html.markdown`.
-- It has a reader thread for the helper output. It applies changes to Sublime Text with `sublime.set_timeout`.
+- It has a reader thread for the helper stdout, a reader thread for the helper stderr, and a writer thread for the helper stdin. It applies changes to Sublime Text with `sublime.set_timeout`. It never writes to the pipe on the UI thread.
+- The protocol, the helper process control and the scroll mapping are in pure Python modules. These modules do not import `sublime`. Thus, the unit tests run without Sublime Text.
 
 ### 2.2 Preview helper
 
-- It is a macOS application bundle. It has no Dock icon (activation policy "accessory").
+- It is a macOS application bundle. It has no Dock icon (activation policy "accessory", `LSUIElement` in `Info.plist`).
 - It shows one window. The window contains one `WKWebView`.
-- It loads the renderer bundle from the application resources.
-- It reads commands on stdin. It writes events on stdout.
+- It loads the renderer bundle from the application resources into memory when it starts (see ADR-007, "Upgrade while the helper runs").
+- It reads commands on stdin. It writes events on stdout. It writes diagnostics on stderr.
 - When stdin closes, the helper stops. Thus, the helper stops when Sublime Text stops.
-- It serves local files (images) to the web view through a custom URL scheme handler.
+- It serves the renderer files and local images to the web view through custom URL scheme handlers.
 - It controls link navigation. It does not let the web view navigate away from the preview.
 - It does not take the keyboard focus when it updates.
 
@@ -59,23 +60,77 @@ flowchart LR
 - `highlight.js` for code blocks.
 - `mermaid` for diagrams.
 - `DOMPurify` for HTML sanitization.
-- Each block element gets a `data-source-line` attribute from the markdown-it source map. Scroll synchronization uses these attributes.
+- Each block element gets the attributes `data-source-line` and `data-source-line-end` from the markdown-it source map. Scroll synchronization uses these attributes (see ADR-004).
 - The bundle is built with `npm` and `esbuild`. The built files are in the repository (see ADR-006).
 
-## 3. Repository layout (proposed)
+## 3. Repository layout
+
+Status: Confirmed (2026-12-12).
 
 ```
 .
-├── Makefile                 # Development tasks. Default target: help.
-├── docs/                    # Live documentation.
-├── plugin/                  # Sublime Text package (the Package Control content).
-├── helper/                  # Swift package for the preview helper.
-│   └── Resources/renderer/  # Built renderer bundle (committed).
-├── renderer/                # Renderer source (JavaScript, package.json, lockfile).
-└── tests/                   # Fixtures and tests.
+├── Makefile                       # Development tasks. Default target: help. See section 7.
+├── docs/                          # Live documentation.
+├── plugin/                        # Sublime Text package. This folder is the package root.
+│   ├── .python-version            # Plugin host selection. Content: "3.8".
+│   ├── AceMarkdownLive.py         # Entry point: commands and event listeners.
+│   ├── ace_markdown_live/         # Pure Python modules: protocol, helper process, scroll mapping.
+│   ├── AceMarkdownLive.sublime-settings
+│   ├── AceMarkdownLive.sublime-commands
+│   └── Main.sublime-menu
+├── helper/                        # Swift package for the preview helper.
+│   ├── Package.swift
+│   ├── Info.plist                 # Bundle metadata. Copied into the .app bundle.
+│   ├── Sources/AceMarkdownLivePreview/
+│   ├── Tests/AceMarkdownLivePreviewTests/   # XCTest. Needs Xcode. CI only.
+│   └── Resources/renderer/        # Built renderer bundle (committed, ADR-006).
+├── renderer/                      # Renderer source (JavaScript, package.json, package-lock.json).
+├── packaging/
+│   └── homebrew/ace-markdown-live.rb        # Formula source. The release workflow copies it to the tap.
+├── tests/
+│   ├── fixtures/                  # Markdown fixtures and expected HTML snapshots.
+│   └── plugin/                    # Unit tests for the pure Python modules.
+└── build/                         # Build output. Not in git.
 ```
 
-The `architect` sub-agent can change this layout. It must update this section if it does.
+### 3.1 Package Control packaging
+
+- Package Control installs the root of the downloaded archive as the package root. Our package root is `plugin/`, not the repository root.
+- `.gitattributes` with `export-ignore` cannot solve this. It can remove paths from the archive, but it cannot make a subfolder the archive root.
+- Decision: use a GitHub release asset.
+  - `make package` makes `build/AceMarkdownLive.sublime-package`. This is a zip file of the content of `plugin/`.
+  - The release workflow attaches this file to the GitHub release of each semantic version tag.
+  - The entry in the Package Control channel uses the key `asset`:
+
+    ```json
+    {
+      "name": "AceMarkdownLive",
+      "details": "https://github.com/bondedloops/AceMarkdownLive",
+      "releases": [
+        {
+          "asset": "AceMarkdownLive.sublime-package",
+          "sublime_text": ">=4107",
+          "platforms": ["osx"]
+        }
+      ]
+    }
+    ```
+
+  - Source: Package Control `example-repository.json` ("Packages can be deployed as pre-compiled zip archives or sublime-package files via BitBucket/GitHub/GitLab releases, by specifying "asset" key"), https://github.com/wbond/package_control/blob/master/example-repository.json. Tags must be semantic versions: https://packagecontrol.io/docs/submitting_a_package.
+- The package must operate when it is a zipped `.sublime-package` file. Thus, the plugin must not read its own files with `open()`. It uses `sublime.load_resource` if it must read a package file.
+
+### 3.2 Python version of the plugin host
+
+- `plugin/.python-version` contains `3.8`.
+- Sublime Text build 4213 and later replaces the Python 3.8 plugin host with Python 3.14. Plugins that select 3.8 operate on 3.14 on these builds. Python 3.3 is disabled by default on these builds.
+- Thus, the plugin code must operate on Python 3.8 and on Python 3.14. Use only Python 3.8 syntax. Do not use standard library modules that Python 3.12 or later removed.
+- Sources: https://www.sublimetext.com/blog/articles/2025/05, https://www.sublimetext.com/download (build 4213 changelog), https://www.sublimetext.com/blog/articles/2021/05 (`.python-version`).
+
+### 3.3 Minimum Sublime Text build
+
+- Minimum build: 4107 (the first Sublime Text 4 stable build).
+- Reason: all the APIs that the package uses are in build 4107: `ViewEventListener`, `view.viewport_position()`, `view.set_viewport_position()`, `view.layout_to_text()`, `view.text_to_layout()`, `view.visible_region()`, `sublime.set_timeout`, `sublime.set_clipboard`.
+- The test matrix contains only the current stable build. See Q-05 in `docs/requirements.md`.
 
 ## 4. Architecture decision records
 
@@ -99,38 +154,174 @@ The `architect` sub-agent can change this layout. It must update this section if
 
 ### ADR-003: Communication through stdin and stdout with JSON lines
 
-- Status: Proposed. The `architect` sub-agent must complete the message schema.
+- Status: Accepted (2026-12-12).
 - Context: The package and the helper must exchange messages in two directions.
-- Decision: The package starts the helper as a child process. Each message is one JSON object on one line.
+- Decision: The package starts the helper as a child process (ADR-007). Each message is one JSON object on one line.
 - Reasons:
   - No network port. No socket file. No port conflicts.
   - The life of the helper is the same as the life of the pipe.
-- Proposed messages, package to helper:
-  - `render`: `{ "type": "render", "rev": int, "path": str, "base_dir": str, "text": str }`
-  - `scroll`: `{ "type": "scroll", "line": float, "origin": "editor" }`
-  - `show`, `hide`, `config`.
-- Proposed messages, helper to package:
-  - `ready`: `{ "type": "ready", "version": str, "protocol": int }`
-  - `scroll`: `{ "type": "scroll", "line": float, "origin": "preview" }`
-  - `open`: `{ "type": "open", "path": str, "fragment": str | null }`
-  - `log`, `error`.
-- The helper ignores a `render` message with a `rev` that is older than the last `rev`.
-- The package compares the `protocol` value. If it is different, the package shows an update message.
+
+#### Framing
+
+- Each message is one UTF-8 JSON object, followed by one line feed (`\n`).
+- The JSON encoder escapes line feeds in strings. Thus, a message never contains a raw line feed.
+- Each message has the field `type`. The receiver ignores fields that it does not know.
+- The receiver ignores a message with an unknown `type`. It writes a log entry. This lets a newer side add optional messages without a protocol change.
+- The receiver ignores a line that is not valid JSON. It writes a log entry. It does not stop.
+- stdout of the helper contains only protocol messages. At start, the helper duplicates file descriptor 1 for the protocol. Then it connects file descriptor 1 to stderr. Thus, a stray print from a library cannot corrupt the protocol.
+- stderr of the helper contains diagnostics in plain text. The package copies each stderr line to the Sublime Text console with the prefix `AceMarkdownLive helper:`.
+
+#### Versioning and handshake
+
+- The protocol version is one integer, `protocol`. v1 uses `1`.
+- A change that adds an optional field or an optional message type does not change `protocol`.
+- A change that removes or changes the meaning of a field or a message increases `protocol`.
+- The two sides must have the same `protocol` value. There is no negotiation.
+- Sequence:
+  1. The package starts the helper.
+  2. The package sends `hello`.
+  3. The helper sends `ready`. It always sends `ready`, also if the `protocol` values are different.
+  4. If the values are the same, the package sends `config`, then `show`, then `render`, then `scroll`.
+  5. If the values are different, the package sends `quit` and shows the mismatch message (ADR-007).
+- If `ready` does not arrive in 5 seconds, the package stops the helper. It shows: "AceMarkdownLive: The preview helper did not start. See the Sublime Text console for details."
+- The package sends no other message before `ready`.
+
+#### Messages from the package to the helper
+
+| `type` | Fields | Description |
+|---|---|---|
+| `hello` | `protocol: int`, `package_version: str` | The first message. |
+| `config` | `preview_position: "free" \| "attach_right" \| "attach_left"`, `block_remote_images: bool` | Settings. The package sends it after `ready` and each time a setting changes. |
+| `render` | `rev: int`, `view_id: int`, `path: str \| null`, `base_dir: str \| null`, `title: str`, `text: str`, `line: float \| null` | Full buffer text. `path` and `base_dir` are `null` for an unsaved buffer. `line` is the editor top line. It is not `null` only when `view_id` is different from the last `render`. |
+| `scroll` | `view_id: int`, `line: float` | The editor top line (ADR-004). |
+| `show` | (none) | Show the window. Do not take the focus. |
+| `hide` | (none) | Hide the window. The process continues. |
+| `quit` | (none) | Stop the process in an orderly sequence. |
+
+#### Messages from the helper to the package
+
+| `type` | Fields | Description |
+|---|---|---|
+| `ready` | `protocol: int`, `version: str`, `renderer_version: str` | The reply to `hello`. |
+| `rendered` | `rev: int`, `view_id: int`, `ms: int` | The renderer applied this `rev` to the page. `ms` is the render time. |
+| `scroll` | `view_id: int`, `line: float` | The preview top line, after a user scroll in the preview (ADR-004). |
+| `open` | `path: str`, `fragment: str \| null`, `view_id: int` | The user clicked a relative link to a `.md` file (ADR-009). `path` is absolute. |
+| `closed` | (none) | The user closed the preview window. The helper hides the window. It does not stop. |
+| `log` | `level: "debug" \| "info" \| "warning"`, `message: str` | The package writes it to the console. |
+| `error` | `code: str`, `message: str`, `fatal: bool` | If `fatal` is `true`, the helper stops after this message. |
+
+- Line numbers are zero-based source line numbers, the same as markdown-it and `view.rowcol()`. A `float` value has a fractional part for a position inside a line (ADR-004).
+- The draft field `origin` is removed. The direction of the pipe gives the origin.
+
+#### Revisions and stale messages
+
+- `rev` is one counter for each package session. It increases by one for each `render`, for all views. Thus, the order is also correct when the user changes the view.
+- The helper ignores a `render` with a `rev` that is not larger than the last `rev` that it received.
+- The renderer can render asynchronously (Mermaid). Before it changes the page, it compares its `rev` with the last received `rev`. If a newer `rev` arrived, it discards its result.
+- The package ignores a `scroll` or `open` event with a `view_id` that is not the view that the preview shows now.
+
+#### Debounce and flow control
+
+- The package uses a trailing debounce of 50 ms after the last change. During continuous typing, it sends a `render` at least each 250 ms. Thus, the preview updates while the user types (REQ-31).
+- Not more than one `render` is in flight. The package sends the next `render` only after it receives `rendered` for the previous `rev`, or after 2 seconds.
+- The writer thread keeps only the newest pending `render` and the newest pending `scroll`. It discards older pending messages of the same type.
+
+#### Large buffers
+
+- The package always sends the full buffer text. A pipe transfers 1 MB in a few milliseconds. The writer thread does the write, so a large write does not block the UI thread.
+- The debounce delay increases with the buffer size:
+
+  | Buffer size | Debounce |
+  |---|---|
+  | Up to 200 KB | 50 ms (maximum wait 250 ms) |
+  | 200 KB to 2 MB | 300 ms (maximum wait 1 s) |
+  | More than 2 MB | The package sends `render` only when the user saves the file, or after 1 s without a change. The status bar shows "AceMarkdownLive: large file, slow updates". |
+
+- These values are constants in the package. They are not settings. See Q-04 in `docs/requirements.md`.
+
+#### Helper lifecycle
+
+- Start: the package starts the helper when the user opens the preview for the first time in this Sublime Text session.
+- Hide: when the user toggles the preview off, the package sends `hide`. The helper continues to run. Thus, the next "show" is fast.
+- Plugin reload or package removal (`plugin_unloaded`): the package sends `quit` and closes stdin. If the helper does not stop in 1 second, the package terminates it (`SIGTERM`).
+- Sublime Text exit or crash: the pipe closes. The helper reads end-of-file on stdin and stops in less than 1 second. As a second protection, the helper examines its parent process ID each 2 seconds. If the parent process ID changes, the helper stops.
+- Helper crash: the stdout reader thread reads end-of-file. The package shows in the status bar: "AceMarkdownLive: The preview helper stopped. Restarting." Then it starts the helper again, and does the handshake again. Then it sends `config`, `show` (if the preview was visible), the newest `render` of the shown view and the last `scroll`.
+- Restart limit: not more than 3 restarts in 60 seconds. After this limit, the package does not restart the helper. It shows: "AceMarkdownLive: The preview helper stopped 3 times. See the Sublime Text console for details." The next "Toggle Preview" command resets the counter.
+- Fatal error: after an `error` with `fatal: true` (for example, the renderer bundle is missing), the package does not restart the helper. It shows the `message` of the error.
+
+- Rejected options:
+  - Local TCP or WebSocket server. It needs a port. Other local processes can connect to it.
+  - Unix domain socket. It needs a socket file and a separate lifecycle.
+  - Length-prefixed binary frames. JSON lines are sufficient and easy to debug.
 
 ### ADR-004: Two-way scroll synchronization with source line numbers
 
-- Status: Proposed. The `architect` sub-agent must complete the algorithm.
-- Context: REQ-40 to REQ-43.
-- Decision:
-  - The renderer adds `data-source-line` to each block element.
-  - Editor to preview: the package gets the top visible line (`view.visible_region()`). Sublime Text has no scroll event, so the package also polls the viewport position (about 100 ms) while the preview is visible. The preview interpolates between the two nearest elements.
-  - Preview to editor: the web view sends the line at the top of the viewport. The package calls `view.set_viewport_position`.
-  - Loop prevention: each `scroll` message has an `origin`. Each side ignores scroll events that it caused itself, for a short time after it applies a remote scroll.
-- Consequences: The synchronization is by block. Inside a long block (for example a large code block), the position is interpolated.
+- Status: Accepted (2026-12-12).
+- Context: REQ-40 to REQ-43. Sublime Text has no scroll event.
+- Decision: Both sides exchange the source line at the top of the viewport, as a `float`. The renderer maps source lines to pixel positions with a table of anchors.
+
+#### Editor position (package)
+
+- While the preview is visible and the active view is a Markdown view, the package polls the viewport each 100 ms. It uses a chain of `sublime.set_timeout` calls on the UI thread.
+- Each poll calls `view.viewport_position()` and compares the result with the last value. If the value is the same, the poll stops there.
+- Cost: when the user does not scroll, each poll is one API call and one comparison. This is less than 0.1 ms, 10 times each second. When the preview is hidden, the polling stops.
+- If the value changed, the package calculates the top line:
+  1. `y_top` is the vertical viewport position.
+  2. `pt = view.layout_to_text((0, y_top))`. `row = view.rowcol(pt)[0]`.
+  3. `y_row` is the layout position of the start of `row`. `y_next` is the layout position of the start of `row + 1` (`view.text_to_layout(view.text_point(...))`).
+  4. `line = row + (y_top - y_row) / (y_next - y_row)`, limited to the range 0 to 1 for the fraction.
+- This calculation is correct with word wrap. One source line can have more than one layout row.
+- Special cases:
+  - If `y_top` is 0, the package sends `line = 0`.
+  - If the bottom of the viewport is at the end of the layout, the package sends the line count of the buffer. The preview then scrolls to its bottom.
+- The package sends `scroll` only if the change is 0.05 lines or more.
+
+#### Anchor table (renderer)
+
+- The renderer gives these attributes to each block element that has a markdown-it source map: `data-source-line` (first line) and `data-source-line-end` (first line after the block). Block elements: paragraph, heading, list item, blockquote, table row, fenced code block, indented code block, HTML block, horizontal rule, alert, footnote, front matter table, Mermaid container.
+- After each render, the renderer makes a table of anchors. Each anchor has: `start`, `end`, `top`, `bottom` (pixel positions in the document).
+- If anchors overlap (for example a list and its list items), the renderer uses the innermost anchor.
+- The renderer makes the table again when the layout changes: a `ResizeObserver` on the content root calls the rebuild, one time for each animation frame. Layout changes include: an image loads, Mermaid completes a diagram, a font loads, the window size changes.
+
+#### Editor line to preview position
+
+- Find the anchor with `start <= line < end`. Then:
+  - Fenced or indented code block: the code lines have the same height. GitHub CSS does not wrap lines in `pre`. Thus, `y = pre_content_top + (line - first_code_line) * code_line_height`. The fence lines map to the top and the bottom of the block.
+  - All other blocks, including Mermaid: linear interpolation. `y = top + (line - start) / (end - start) * (bottom - top)`. A Mermaid diagram that has 40 source lines and is 300 px high maps the 40 lines to the 300 px.
+- If the line is between two anchors (for example a blank line), interpolate between `bottom` of the previous anchor and `top` of the next anchor.
+- If the line is before the first anchor, `y = 0`. If the line is after the last anchor, `y` is the maximum scroll position.
+- The preview scrolls with `window.scrollTo` and no animation.
+
+#### Preview position to editor line
+
+- The renderer listens for scroll events. It sends not more than one `scroll` for each animation frame.
+- It uses the inverse of the mapping above. Find the anchor with `top <= y < bottom`. Calculate `line` with the inverse formula. For a code block, use the code line height. Between anchors, interpolate between `end` of the previous anchor and `start` of the next anchor.
+- The package receives `line`. It calculates the layout position: `row = floor(line)`, `y = y_row + (line - row) * (y_next - y_row)`. Then it calls `view.set_viewport_position((x, y), False)`. It keeps the horizontal position `x`.
+
+#### Loop and jitter prevention
+
+- Programmatic scrolls do not send events:
+  - Preview: after a programmatic `scrollTo(y_target)`, the renderer ignores scroll events for 200 ms if `abs(scrollY - y_target) < 2` px.
+  - Editor: after `set_viewport_position`, the package reads `view.viewport_position()` at once and stores it as the last value. Thus, the next poll sees no change.
+- Leader rule: the side with the last user scroll is the leader for 300 ms. During this time, the other side does not send `scroll`.
+- Dead band: a side does not send a change of less than 0.05 lines.
+- No smooth scroll animation on either side. An animation makes intermediate positions, and these can cause feedback.
+
+#### Content updates
+
+- After each `render`, the renderer does not keep the pixel position. It scrolls to the last editor line that it received. Thus, the preview stays aligned when content above the viewport changes height. This scroll is programmatic and does not send an event.
+- When Mermaid or an image changes the layout after the render, the renderer applies the last editor line again, but only if the preview is not the leader.
+- When the shown view changes, `render` contains the field `line`. The renderer uses it for the first paint.
+
+- Consequences: The synchronization is exact at block boundaries and in code blocks. Inside other long blocks (paragraphs, tables, Mermaid diagrams), the position is interpolated.
+- Rejected options:
+  - Scroll percentage. It is not correct when the rendered heights of the blocks are different from the source heights (images, Mermaid, tables).
+  - Sync of the cursor position only. REQ-41 needs scroll synchronization without a cursor change.
+  - `on_selection_modified` as a scroll signal. The mouse wheel does not change the selection.
 
 ### ADR-005: Distribution of the helper as a Homebrew formula with bottles
 
-- Status: Accepted (2026-12-12).
+- Status: Accepted (2026-12-12). Verification findings added (2026-12-12).
 - Context: The project has no Apple Developer ID. Thus, the helper cannot be signed or notarized. macOS Gatekeeper blocks quarantined unsigned applications.
 - Decision:
   - Publish a formula `ace-markdown-live` in the tap `bondedloops/homebrew-tap`.
@@ -138,7 +329,7 @@ The `architect` sub-agent can change this layout. It must update this section if
 - Reasons:
   - `brew install` of a bottle does not set the quarantine attribute.
   - Homebrew gives an ad-hoc signature to the binaries on Apple Silicon.
-  - If no bottle is available, Homebrew builds from source. This needs only the Xcode Command Line Tools (`swiftc` and the macOS SDK with AppKit and WebKit). Homebrew needs the Command Line Tools for its own installation. Thus, all Homebrew users have them.
+  - If no bottle is available, Homebrew builds from source. This needs only the Xcode Command Line Tools (`swiftc` and the macOS SDK with AppKit and WebKit). Homebrew needs the Command Line Tools for its own installation. Thus, all Homebrew users have them. (See finding F-1: this last statement is not correct on Apple Silicon.)
 - Rejected options:
   - Homebrew cask. A cask download is quarantined. Unsigned casks are not accepted.
   - Binary in the Package Control package. It is quarantined or blocked, and it is not signed.
@@ -147,21 +338,113 @@ The `architect` sub-agent can change this layout. It must update this section if
 - Note: Helper unit tests that use XCTest need Xcode. Run them in CI only.
 - Note: The repository is private until v1 (D-13). The formula cannot download a private source. Test the formula with a local tap until v1.
 
+#### Verification results (2026-12-12)
+
+Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
+
+- (a) Bottles are not quarantined and run with an ad-hoc signature. **Confirmed.**
+  - On the test machine, the binaries of the formulae `fd`, `bash` and `ast-grep` have no `com.apple.quarantine` attribute. They have only `com.apple.provenance`. This attribute does not cause a Gatekeeper block. `codesign -dv` shows `Signature=adhoc`.
+  - Homebrew downloads with `curl`. `curl` does not set the quarantine attribute. Apple DTS: the Gatekeeper alert shows only if the file has the quarantine attribute, and Homebrew does not set it. Source: https://developer.apple.com/forums/thread/723134.
+  - Apple Silicon needs a signature on each executable, but an ad-hoc signature is sufficient. Homebrew signs relocated Mach-O files ad hoc on Apple Silicon. Sources: https://github.com/Homebrew/brew/pull/23429, https://users.rust-lang.org/t/distributing-cli-apps-on-macos/70223.
+  - A test executable that `swiftc` linked with only the Command Line Tools has the flags `adhoc,linker-signed`. Thus, the linker signs our executable. Homebrew does not have to sign it.
+- (b) Policy on unsigned casks and `--no-quarantine`. **Confirmed. The rejection of the cask option is stronger now.**
+  - Homebrew 5.0.0 (2025-11-12) deprecated `--no-quarantine` and `--quarantine`, "as Homebrew does not wish to easily provide circumvention to macOS security features". Casks without code signing are deprecated. Homebrew disables the `homebrew/cask` casks that fail Gatekeeper checks from September 2026. Source: https://brew.sh/2025/11/12/homebrew-5.0.0/.
+  - "Acceptable Casks": executables that Gatekeeper can assess "must pass Homebrew's Gatekeeper checks and must not require System Integrity Protection or Gatekeeper to be disabled or bypassed". Source: https://docs.brew.sh/Acceptable-Casks.
+- (c) `swiftc` and the macOS SDK with AppKit and WebKit are in the Command Line Tools. **Confirmed.**
+  - `/Library/Developer/CommandLineTools/usr/bin/swiftc` exists. The SDK `/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` contains `AppKit.framework` and `WebKit.framework`.
+  - A test program that imports AppKit and WebKit and makes a `WKWebView` compiled and linked with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. SwiftPM (`swift build`, Swift 6.4.2) is also in the Command Line Tools.
+  - Not in the Command Line Tools: `xctest`, `actool`, `ibtool`. Consequences: the XCTest note above is correct. The helper must not use asset catalogs or Interface Builder files. The application icon is an `.icns` file made with `iconutil` (part of macOS).
+  - Homebrew: "Xcode or the CLT is required to build formulae from source". Source: https://docs.brew.sh/Installation.
+- (d) Bottles in a third-party tap built by GitHub Actions. **Confirmed, with a limit while the repository is private.**
+  - `brew tap-new bondedloops/homebrew-tap` makes the GitHub Actions workflows. On a pull request, `brew test-bot` builds the bottles. `brew pr-pull` (from the command line, from a label, or from the "brew pr-pull" workflow) uploads the bottles to GitHub Releases of the tap and writes the `bottle do` block. Use `--head-sha` for security. Sources: https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap, https://brew.sh/2020/11/18/homebrew-tap-with-bottles-uploaded-to-github-releases/, https://docs.brew.sh/BrewTestBot.
+  - `root_url` in the `bottle do` block sets the bottle download location. Source: https://docs.brew.sh/Bottles.
+  - Limit: a user's `brew` downloads the formula `url` and the bottles without credentials. A private source repository and private release assets are not downloadable. Homebrew has tokens only for GitHub Packages (`HOMEBREW_GITHUB_PACKAGES_TOKEN`) and for OCI registries (`HOMEBREW_DOCKER_REGISTRY_TOKEN`). Source: https://docs.brew.sh/Manpage. Thus, the end-to-end bottle flow can operate only after the repositories become public (D-13).
+  - Simpler alternative (fallback, not the default): one workflow in the source repository, on each tag: `brew install --build-bottle`, `brew bottle --json --root-url=<release URL>`, `brew bottle --merge --write`, upload the bottle to the release, push the formula to the tap. Use it only if `test-bot` and `pr-pull` cause problems.
+  - Plan until v1: (1) CI of the source repository builds the helper with only the Command Line Tools. (2) `make brew-test` installs the formula from a local tap and a local source archive, with `--build-from-source`, then runs `brew test` and `brew audit`. (3) At v1, make the repositories public and run the `tap-new` workflows.
+
+#### Findings (2026-12-12)
+
+- **F-1: The Command Line Tools are not always installed with Homebrew.** On Apple Silicon, Homebrew installs bottles and casks without developer tools. "Xcode Command Line Tools are not required when installing bottles or casks on Apple Silicon." Sources: https://docs.brew.sh/Installation, https://docs.brew.sh/Support-Tiers. Thus, the claim "all Homebrew users have them" is not correct. Consequence: a user without a matching bottle must install the Command Line Tools for the source build. Mitigation: always publish an `arm64` bottle for the oldest supported macOS version. Homebrew uses a bottle for an older macOS version on a newer macOS version. The decision D-06 does not change.
+- **F-2: Intel Macs are Tier 3.** Homebrew does not build new bottles for Intel macOS. macOS Tahoe 26 is the last macOS for Intel. Homebrew stops on Intel in or after September 2027. Sources: https://docs.brew.sh/Support-Tiers, https://brew.sh/2026/09/13/homebrew-7.0.0/. Consequence: v1 publishes only `arm64` bottles. Intel users build from source. See Q-02 in `docs/requirements.md`.
+- **F-3: Tap trust (Homebrew 6.0.0 and later).** Homebrew does not load a non-official tap that the user did not trust. `brew install user/repository/formula` with the full name trusts only that formula. Thus, the command of REQ-81 (`brew install bondedloops/tap/ace-markdown-live`) operates without an additional step. If a user runs `brew tap` and then a short name, the user must run `brew trust --formula bondedloops/tap/ace-markdown-live` first. Sources: https://docs.brew.sh/Tap-Trust, https://brew.sh/2026/06/11/homebrew-6.0.0/.
+- **F-4: Build sandbox (Homebrew 7.0.0).** The build sandbox blocks reads of the home directory. The formula must not use files in the home directory. SwiftPM in a formula must use `swift build --disable-sandbox`, because a sandbox inside the Homebrew sandbox is not possible. `make brew-test` must prove that the source build operates. Source: https://brew.sh/2026/09/13/homebrew-7.0.0/.
+
+#### Formula and bundle details
+
+- The formula source is `packaging/homebrew/ace-markdown-live.rb`. The release workflow copies it to the tap.
+- `install`: `make helper` (SwiftPM, release configuration, `--disable-sandbox`), then `prefix.install "build/AceMarkdownLive Preview.app"`. No Node.js (ADR-006).
+- `test`: run the executable with `--version`. It must print one JSON line with `version` and `protocol`.
+- The build signs the bundle ad hoc (`codesign --force --sign -`). See R-03 in `docs/requirements.md`.
+- The deployment target is macOS 15. See Q-03 in `docs/requirements.md`.
+
 ### ADR-006: The built renderer bundle is in the repository
 
 - Status: Accepted (2026-12-12).
 - Context: The Homebrew build must not need Node.js.
 - Decision: Commit the built renderer files to `helper/Resources/renderer/`. Keep the source and the lockfile in `renderer/`. The target `make bundle` builds the files again.
-- Consequences: CI must make sure that the committed bundle is the same as a new build.
+- Consequences: CI must make sure that the committed bundle is the same as a new build (`make bundle-check`).
 
-### ADR-007: The package finds the helper
+### ADR-007: The package finds and starts the helper
 
-- Status: Proposed.
-- Decision: The package examines these locations, in this sequence:
-  1. The setting `helper_path`.
-  2. `/opt/homebrew/opt/ace-markdown-live/` (Apple Silicon).
-  3. `/usr/local/opt/ace-markdown-live/` (Intel).
-- If the package does not find the helper, it shows the installation command (REQ-83).
+- Status: Accepted (2026-12-12).
+
+#### Discovery
+
+- The helper is the application bundle `AceMarkdownLive Preview.app`. Its executable is `Contents/MacOS/AceMarkdownLivePreview`. The executable name has no space.
+- The package examines these locations, in this sequence. It uses the first location that has an executable file:
+  1. The setting `helper_path`. The value can be the `.app` bundle or the executable in it.
+  2. `/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Apple Silicon).
+  3. `/usr/local/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Intel).
+- The `opt` path is a symbolic link that Homebrew keeps. It does not change when the version changes.
+- The package does not call `brew` and does not use `PATH`. A Sublime Text process that starts from the Dock does not have the shell `PATH`. A Homebrew installation in a custom prefix is Tier 3. These users use `helper_path`.
+
+#### Start
+
+- The package starts the executable directly as a child process:
+
+  ```python
+  subprocess.Popen(
+      [executable, "--stdio"],
+      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+      close_fds=True, cwd=os.path.expanduser("~"), env=env,
+  )
+  ```
+
+- `env` is the environment of Sublime Text without the variables that start with `PYTHON`.
+- The package does not use `open -a`. Reasons:
+  - `open` starts the application through LaunchServices. The application is then not a child process. It has no pipes to the package.
+  - The life of the application is not connected to Sublime Text.
+  - LaunchServices can start a second instance or bring an old instance to the front.
+- An AppKit application operates correctly when its bundle executable starts directly. `Bundle.main` finds the bundle from the executable path. `LSUIElement` and the activation policy "accessory" prevent a Dock icon.
+- Without `--stdio`, the helper does not use the protocol. If the user opens the application in Finder, it shows: "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and select AceMarkdownLive: Toggle Preview." Then it stops.
+- `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The formula test uses it.
+
+#### Upgrade while the helper runs
+
+- `brew upgrade` can remove the old version folder while the old helper runs. The process continues, but it cannot read files from the removed bundle.
+- Thus, the helper reads all renderer files into memory when it starts. The scheme handler serves the renderer from memory.
+- The next helper start uses the new version through the `opt` path.
+
+#### Messages
+
+- Helper not found (REQ-83). A dialog with the buttons "Copy Command" and "Cancel":
+
+  > AceMarkdownLive: The preview helper is not installed. Run this command in Terminal:
+  >
+  > `brew install bondedloops/tap/ace-markdown-live`
+
+  "Copy Command" puts the command on the clipboard.
+- Protocol mismatch, helper older than the package (helper `protocol` smaller):
+
+  > AceMarkdownLive: The preview helper is too old (protocol H, the package needs protocol P). Run this command in Terminal:
+  >
+  > `brew upgrade ace-markdown-live`
+
+- Protocol mismatch, helper newer than the package (helper `protocol` larger):
+
+  > AceMarkdownLive: The package is too old for the preview helper (protocol H, the package needs protocol P). Open the Command Palette and select "Package Control: Upgrade Package".
+
+- The package shows a mismatch message one time for each Sublime Text session. It stops the helper. The next "Toggle Preview" command does the discovery and the handshake again.
 
 ### ADR-008: Preview window position
 
@@ -184,24 +467,93 @@ The `architect` sub-agent can change this layout. It must update this section if
 
 ### ADR-010: Security of the rendered document
 
-- Status: Accepted (2026-12-12).
+- Status: Accepted (2026-12-12). Content Security Policy updated for D-16 (2026-12-12).
 - Decision:
   - DOMPurify removes scripts, event handlers and unsafe elements.
   - The web view page has a strict Content Security Policy.
-  - The custom URL scheme handler serves only image files.
-- Consequences: A malicious Markdown file cannot run code in the preview.
+  - The custom URL scheme handler for local files serves only image files.
+  - The renderer runs no code from the document. The document cannot add scripts, styles from remote locations, frames, forms or objects.
+
+#### URL schemes
+
+- `ace-app:` serves the renderer files (HTML, JavaScript, CSS, fonts) from memory (ADR-007).
+- `ace-file:` serves local images. It serves a file only if the file extension is one of: `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `bmp`, `ico`, `svg`. For all other files, it returns an error.
+- An SVG file in an `<img>` element cannot run scripts.
+- The renderer changes each relative image path to an `ace-file:` URL, relative to `base_dir`.
+
+#### Content Security Policy
+
+- The scheme handler sends `index.html` with a `Content-Security-Policy` HTTP header. The helper makes the header from the `block_remote_images` setting. A `<meta>` element is not used, because the policy changes with the setting.
+- Policy with `block_remote_images: false` (default, D-16, REQ-72):
+
+  ```
+  default-src 'none';
+  script-src ace-app:;
+  style-src ace-app: 'unsafe-inline';
+  img-src ace-app: ace-file: data: https: http:;
+  font-src ace-app: data:;
+  connect-src 'none';
+  frame-src 'none';
+  object-src 'none';
+  base-uri 'none';
+  form-action 'none'
+  ```
+
+- Policy with `block_remote_images: true` (REQ-73): the same, but `img-src ace-app: ace-file: data:`.
+- `style-src 'unsafe-inline'` is necessary because Mermaid adds `<style>` elements and `style` attributes to its SVG. Scripts stay blocked. DOMPurify removes `<style>` elements and `style` attributes from the document HTML.
+- `script-src` does not contain `'unsafe-inline'` or `'unsafe-eval'`. See R-02 in `docs/requirements.md`.
+- When the setting `block_remote_images` changes, the helper loads the page again with the new header. Then it applies the last `render` and the last `scroll`.
+- When remote images are blocked, the renderer also changes each remote `<img>` into a placeholder that shows the `alt` text. The CSP is the protection. The placeholder only gives a better view.
+- The page has `<meta name="referrer" content="no-referrer">`. Remote image requests do not send a `Referer` header.
+
+#### App Transport Security
+
+- App Transport Security blocks `http` loads in `WKWebView` by default. GitHub shows `http` images through its `https` image proxy. To show the same result, `Info.plist` sets `NSAppTransportSecurity` > `NSAllowsArbitraryLoadsInWebContent` to `true`. This affects only the web view. The CSP controls which loads the page can do.
+
+- Consequences: A malicious Markdown file cannot run code in the preview. With the default setting, a document with remote images causes network requests, as on GitHub (D-16).
 
 ## 5. Performance
 
-- The package sends a `render` message after a debounce delay (about 50 ms) after a change.
+- The package sends a `render` message after a debounce delay (50 ms for typical files). The delay increases for large buffers (ADR-003).
 - The package sends the full buffer text. This is satisfactory for typical Markdown files.
+- Not more than one `render` is in flight (ADR-003).
 - The renderer renders a Mermaid diagram again only when its source changes. It keeps a cache by source text.
-- The renderer keeps the scroll position when it updates the content.
+- The renderer keeps the scroll position aligned with the editor line when it updates the content (ADR-004).
+- The viewport poll costs less than 0.1 ms each 100 ms when the user does not scroll (ADR-004).
 
 ## 6. Tests
 
 - Renderer: Markdown fixtures in `tests/fixtures/`, with expected HTML snapshots.
 - Fidelity: a manual check of each fixture against the GitHub rendering.
-- Package: unit tests for the message protocol and the scroll logic.
+- Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
 - Helper: protocol tests in CI.
 - Build: a CI build with only the Command Line Tools (ADR-005).
+- Formula: `make brew-test` with a local tap (ADR-005).
+
+## 7. Makefile targets
+
+The `Makefile` is not created yet. It must have these targets. Each target has a `##` comment. `help` prints the targets with these comments.
+
+| Target | Description |
+|---|---|
+| `help` | Default target. Show all targets with their `##` descriptions. |
+| `setup` | Install the development dependencies (`npm ci` in `renderer/`). |
+| `bundle` | Build the renderer bundle into `helper/Resources/renderer/`. |
+| `bundle-check` | Build the renderer bundle again and fail if it is different from the committed files. |
+| `helper` | Build `build/AceMarkdownLive Preview.app` with SwiftPM (release configuration). |
+| `helper-clt` | Build the helper with `DEVELOPER_DIR=/Library/Developer/CommandLineTools` to prove that Xcode is not necessary. |
+| `package` | Make `build/AceMarkdownLive.sublime-package` from `plugin/`. |
+| `dev-install` | Link `plugin/` into the Sublime Text `Packages` folder as `AceMarkdownLive`. |
+| `dev-uninstall` | Remove the link that `dev-install` made. |
+| `run` | Build the helper and start it with a fixture file, for a manual check without Sublime Text. |
+| `test` | Run all tests that do not need Xcode (`test-renderer`, `test-plugin`). |
+| `test-renderer` | Render the fixtures and compare them with the HTML snapshots. |
+| `test-plugin` | Run the unit tests of the pure Python modules. |
+| `test-helper` | Run the XCTest tests of the helper. Needs Xcode. |
+| `snapshots` | Write the HTML snapshots of the fixtures again. |
+| `lint` | Run the linters for Python, JavaScript and Swift. |
+| `dist` | Make the source archive for a local Homebrew test. |
+| `brew-test` | Install the formula from a local tap with `--build-from-source`, then run `brew test` and `brew audit`. |
+| `clean` | Remove `build/` and other generated files. |
+
+- Note: the bundle name has a space. The `Makefile` must put each path with the bundle name in quotes. A `make` target name must not contain the bundle name.

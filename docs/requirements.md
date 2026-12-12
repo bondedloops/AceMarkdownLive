@@ -101,7 +101,24 @@ The preview must also show Mermaid diagrams.
 
 ## 5. Open questions
 
-None at this time.
+The `architect` sub-agent added these items on 2026-12-12. They are not answered.
+
+### 5.1 Questions
+
+- Q-02: Intel Macs. Homebrew does not build bottles for Intel macOS (Tier 3). Must v1 support Intel Macs with a source build only, or not at all? (See ADR-005, F-2.)
+- Q-03: Minimum macOS version. The proposal is macOS 15 (Sequoia), the same as Homebrew Tier 1. Is this correct?
+- Q-04: Large files. For a buffer of more than 2 MB, the proposal is to update the preview only on save or after 1 s without a change. Is this behavior and the limit correct? (See ADR-003, "Large buffers".)
+- Q-05: Minimum Sublime Text build. The proposal is build 4107, tested only on the current stable build. Is a higher minimum (for example 4213, with the Python 3.14 plugin host) better?
+- Q-06: Pre-v1 test of the bottles. Bottles and the formula download operate only with public repositories (D-13). Can the repositories become public for a release candidate before v1 is complete? If not, the first end-to-end bottle test is at v1.
+- Q-07: Users without the Command Line Tools. On Apple Silicon, Homebrew does not install them. If no bottle matches, `brew` must build from source and fails without them. Is a message in `usage.md` sufficient? (See ADR-005, F-1.)
+
+### 5.2 Risks
+
+- R-01: `http` images. App Transport Security blocks `http` loads in `WKWebView` by default. ADR-010 sets `NSAllowsArbitraryLoadsInWebContent`. A prototype must confirm that `http` images load from a page with a custom URL scheme.
+- R-02: Mermaid and the CSP. ADR-010 blocks `'unsafe-eval'`. If the Mermaid version needs `eval` or `new Function`, diagrams do not render. A prototype must confirm this. A change of the CSP needs an ADR update.
+- R-03: Ad-hoc signature of the bundle. If Homebrew changes the executable after the build (relocation), the ad-hoc bundle signature becomes invalid. The formula test must run `codesign --verify` on the installed bundle.
+- R-04: Command Line Tools on GitHub Actions runners. CI must build with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. A first CI run must confirm that the hosted macOS runners have the Command Line Tools.
+- R-05: Start of an AppKit bundle executable outside LaunchServices. ADR-007 starts the executable directly with pipes. A prototype must confirm that the window, `WKWebView` and "no focus on update" (REQ-35) operate in this mode.
 
 ## 6. Decisions log
 
