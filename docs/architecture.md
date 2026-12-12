@@ -546,6 +546,89 @@ Evidence: `spike/README.md` and `spike/evidence/`. The prototype serves `index.h
 
 - Consequences: A malicious Markdown file cannot run code in the preview. With the default setting, a document with remote images causes network requests, as on GitHub (D-16).
 
+### ADR-011: Interface between the helper and the renderer bundle
+
+- Status: Accepted (2026-12-12).
+- Context: The `helper-app` and `renderer-bundle` sub-agents work at the same time. They need one fixed interface.
+
+#### Files
+
+- The renderer bundle is in `helper/Resources/renderer/`:
+  - `index.html`: the page. It loads `renderer.css` and `renderer.js` with relative URLs.
+  - `renderer.js`: one file. It contains markdown-it, the plugins, DOMPurify, highlight.js, Mermaid and the renderer code.
+  - `renderer.css`: the GitHub CSS (light), the highlight.js GitHub theme and the page CSS.
+  - `VERSION`: one line with the renderer version. The helper sends it as `renderer_version` in `ready`.
+- The bundle has no fonts. The GitHub CSS uses system fonts.
+- The helper serves the page as `ace-app:///index.html`. It sets the Content Security Policy as an HTTP header (ADR-010).
+
+#### Calls from the helper to the page
+
+The page defines one global object, `window.AceRenderer`. The helper calls it with `callAsyncJavaScript` or `evaluateJavaScript`.
+
+| Call | Description |
+|---|---|
+| `AceRenderer.render({rev, viewId, text, baseDir, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
+| `AceRenderer.scrollToLine(line)` | Scroll to the editor line (ADR-004). This scroll is programmatic. It sends no `scroll` event. |
+| `AceRenderer.version` | The renderer version (a string). |
+
+- `block_remote_images` is not a call. The helper sets the CSP header, then it loads the page again and sends the last `render` again.
+
+#### Messages from the page to the helper
+
+The page sends each message with `window.webkit.messageHandlers.ace.postMessage(object)`. Each object has the field `type`.
+
+| `type` | Fields | Description |
+|---|---|---|
+| `pageReady` | `version` | The page loaded. The helper sends `render` only after this message. |
+| `rendered` | `rev`, `viewId`, `ms` | The page shows this `rev`. The helper sends `rendered` to the package. |
+| `scroll` | `viewId`, `line` | A user scroll in the preview (ADR-004). The helper sends `scroll` to the package. |
+| `link` | `viewId`, `href` | The user clicked a link that is not a fragment in the same document. `href` is the raw value of the attribute. |
+| `log` | `level`, `message` | The helper writes it to stderr. |
+| `error` | `message` | A renderer error. The helper sends `log` with the level `warning` to the package. |
+
+#### Links
+
+- The page intercepts each click on an `a` element. It calls `preventDefault()`.
+- A fragment in the same document (`#name`): the page scrolls to the heading. This is a user scroll. It sends `scroll`.
+- All other links: the page sends `link`. The helper resolves `href` against `base_dir` and applies ADR-009.
+- The helper `WKNavigationDelegate` also cancels each navigation away from `ace-app:///index.html`. This is a second protection.
+
+#### Local images
+
+- The page changes the `src` of each local image to an `ace-file:` URL: `ace-file://` followed by the absolute path, percent-encoded.
+- markdown-it encodes URLs. The page decodes the URL one time before it encodes the path. Without this step, a space becomes `%2520` (spike finding).
+- A relative path is relative to `baseDir`. If `baseDir` is `null` (unsaved buffer), the page does not show relative images.
+- The helper serves only image files from `ace-file:` (ADR-010).
+
+#### Testable core
+
+- `renderer/src/markdown.js` exports `renderHtml(text, options)`. It returns the HTML string before sanitization, Mermaid and image URL changes. It has no DOM dependency.
+- A Mermaid block is in the HTML as `<div class="mermaid-block" data-source-line="..." data-source-line-end="..."><pre class="mermaid-source">...</pre></div>`. The page renders it in the browser.
+- The snapshot tests (`make test-renderer`) use `renderHtml` with Node.js.
+
+#### Build entry points
+
+The `Makefile` (owned by `st-plugin`) calls these entry points. The other components supply them:
+
+| Entry point | Owner | Description |
+|---|---|---|
+| `npm --prefix renderer ci` | `renderer-bundle` | Install the renderer dependencies. |
+| `npm --prefix renderer run build` | `renderer-bundle` | Write the bundle to `helper/Resources/renderer/`. |
+| `npm --prefix renderer test` | `renderer-bundle` | Run the snapshot tests. |
+| `npm --prefix renderer run snapshots` | `renderer-bundle` | Write the snapshots again. |
+| `helper/scripts/build.sh [--clt]` | `helper-app` | Build `build/AceMarkdownLive Preview.app`. `--clt` uses only the Command Line Tools. |
+| `helper/scripts/test.sh` | `helper-app` | Run the automatic helper checks (protocol, window, focus, images, links). |
+
+#### Ownership of files during the parallel build (D-26)
+
+| Owner | Files |
+|---|---|
+| `renderer-bundle` | `renderer/`, `helper/Resources/renderer/`, `tests/fixtures/` |
+| `helper-app` | `helper/` (not `helper/Resources/renderer/`), `packaging/homebrew/`, `.github/workflows/`, `spike/` |
+| `st-plugin` | `plugin/`, `tests/plugin/`, `Makefile` |
+
+- Each sub-agent changes only its own files and its own sections in `docs/`. The lead agent merges the pull requests and resolves conflicts in `docs/`.
+
 ## 5. Performance
 
 - The package sends a `render` message after a debounce delay (50 ms for typical files). The delay increases for large buffers (ADR-003).
