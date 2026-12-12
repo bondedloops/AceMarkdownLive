@@ -7,7 +7,8 @@ thread. The host object supplies the Sublime Text functions:
     view_by_id(view_id) -> view or None
     view_text(view) -> str
     settings() -> dict (preview_position, block_remote_images, helper_path)
-    status(message), error_dialog(message), not_found_dialog()
+    packages_path() -> the Sublime Text Packages folder
+    status(message), error_dialog(message), not_found_dialog(locations)
     large_file(view, is_large)
     open_link(path, fragment, source_view_id)
     log(message), helper_log(line)
@@ -65,10 +66,19 @@ class Session:
 
     def toggle(self):
         if self.visible:
-            self._set_hidden()
-            if self.state == READY:
-                self._send(protocol.hide())
+            self.close()
+        else:
+            self.open()
+
+    def close(self):
+        if not self.visible:
             return
+        self._set_hidden()
+        if self.state == READY:
+            self._send(protocol.hide())
+
+    def open(self):
+        """Show the preview. If it is visible already, show it again."""
         self._restarts.reset()
         view = self.host.active_markdown_view()
         if view is not None:
@@ -165,11 +175,16 @@ class Session:
     # ------------------------------------------------------------ helper life
 
     def _start(self):
-        executable = self._find_helper(self.host.settings().get("helper_path"), self.host.log)
+        executable, skipped = self._find_helper(
+            self.host.settings().get("helper_path"), self.host.packages_path())
+        locations = [discovery.describe(location) for location in skipped]
+        for line in locations:
+            self.host.log("helper location skipped: " + line)
         if executable is None:
             self._set_hidden()
-            self.host.not_found_dialog()
+            self.host.not_found_dialog(locations)
             return
+        self.host.log("helper: " + executable)
         token = object()
         process = None
 

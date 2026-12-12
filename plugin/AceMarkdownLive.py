@@ -49,6 +49,9 @@ class SublimeHost:
         return dict((name, settings.get(name))
                     for name in ("preview_position", "block_remote_images", "helper_path"))
 
+    def packages_path(self):
+        return sublime.packages_path()
+
     def status(self, message):
         sublime.status_message(message)
 
@@ -56,9 +59,9 @@ class SublimeHost:
         # Later, so that the dialog does not interrupt a state change.
         sublime.set_timeout(lambda: sublime.error_message(message), 0)
 
-    def not_found_dialog(self):
+    def not_found_dialog(self, locations):
         def ask():
-            if sublime.ok_cancel_dialog(messages.NOT_FOUND, messages.COPY_BUTTON):
+            if sublime.ok_cancel_dialog(messages.not_found(locations), messages.COPY_BUTTON):
                 sublime.set_clipboard(messages.INSTALL_COMMAND)
 
         sublime.set_timeout(ask, 0)
@@ -131,7 +134,31 @@ def plugin_unloaded():
         _session = None
 
 
-class AceMarkdownLiveTogglePreviewCommand(sublime_plugin.WindowCommand):
+class _MarkdownCommand(sublime_plugin.WindowCommand):
+    """A command that shows only when the active view is Markdown (ADR-012)."""
+
+    def is_visible(self):
+        return bool(_is_markdown(self.window.active_view()))
+
+    def is_enabled(self):
+        return self.is_visible()
+
+
+class AceMarkdownLiveOpenPreviewCommand(_MarkdownCommand):
+    def run(self):
+        _get_session().open()
+
+
+class AceMarkdownLiveClosePreviewCommand(_MarkdownCommand):
+    def is_enabled(self):
+        return self.is_visible() or (_session is not None and _session.visible)
+
+    def run(self):
+        if _session is not None:
+            _session.close()
+
+
+class AceMarkdownLiveTogglePreviewCommand(_MarkdownCommand):
     def run(self):
         _get_session().toggle()
 
