@@ -672,6 +672,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Fidelity: a manual check of each fixture against the GitHub rendering.
 - Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
 - Package integration: the tests in `tests/plugin/` start a fake helper (`tests/plugin/fake_helper.py`) with the real process and thread code. They also load `AceMarkdownLive.py` with stub `sublime` modules, import the built `.sublime-package`, and compare the used API names with the `sublime.py` of an installed Sublime Text. The tests do not run inside the Sublime Text plugin host.
+- Package with the real helper: `tests/plugin/test_real_helper.py` drives the package session against the built helper and renderer (handshake, `render` and `rendered`, stale `rev`, no scroll echo, `quit`). It is skipped if `build/AceMarkdownLive Preview.app` does not exist. Thus, `make test` runs it after `make helper`. `ACE_HELPER_APP` and `ACE_RENDERER_DIR` select a different app or renderer. The test shows the preview window for some seconds.
 - Helper: protocol tests in CI.
 - Build: a CI build with only the Command Line Tools (ADR-005).
 - Formula: `make brew-test` with a local tap (ADR-005).

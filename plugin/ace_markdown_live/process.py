@@ -52,7 +52,9 @@ class OutgoingQueue:
 
 
 class HelperProcess:
-    def __init__(self, executable, on_message, on_exit, on_stderr, log, quit_timeout=1.0):
+    def __init__(self, executable, on_message, on_exit, on_stderr, log, quit_timeout=1.0,
+                 extra_args=()):
+        """extra_args is for tests of the real helper (for example --renderer-dir)."""
         self._on_message = on_message
         self._on_exit = on_exit
         self._on_stderr = on_stderr
@@ -61,7 +63,7 @@ class HelperProcess:
         self._queue = OutgoingQueue()
         self._closing = False
         self.popen = subprocess.Popen(
-            [executable, "--stdio"],
+            [executable, "--stdio"] + list(extra_args),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             close_fds=True, cwd=os.path.expanduser("~"),
             env=discovery.helper_environment(os.environ),
