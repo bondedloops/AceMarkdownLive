@@ -153,4 +153,63 @@ expect("differs: 0.4 pt is the same", Placement.differs(CGRect(x: 0, y: 0, width
 expect("differs: 1 pt is different", Placement.differs(CGRect(x: 0, y: 0, width: 10, height: 10),
                                                        CGRect(x: 1, y: 0, width: 10, height: 10)), true)
 
+// MARK: ace-file: reads (ADR-010, review of PR #4)
+
+do {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("ace-core-\(getpid())").path
+    try? fm.removeItem(atPath: dir)
+    try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(atPath: dir) }
+    func p(_ n: String) -> String { (dir as NSString).appendingPathComponent(n) }
+    try! Data(repeating: 7, count: 100).write(to: URL(fileURLWithPath: p("ok.png")))
+    try! Data(repeating: 7, count: 101).write(to: URL(fileURLWithPath: p("big.png")))
+    try! Data("secret".utf8).write(to: URL(fileURLWithPath: p("secret.txt")))
+    try! fm.createDirectory(atPath: p("dir.png"), withIntermediateDirectories: true)
+    try! fm.createSymbolicLink(atPath: p("to-text.png"), withDestinationPath: "secret.txt")
+    try! fm.createSymbolicLink(atPath: p("to-big.png"), withDestinationPath: "big.png")
+    try! fm.createSymbolicLink(atPath: p("to-ok.png"), withDestinationPath: "ok.png")
+    try! fm.createSymbolicLink(atPath: p("loop-a.png"), withDestinationPath: "loop-b.png")
+    try! fm.createSymbolicLink(atPath: p("loop-b.png"), withDestinationPath: "loop-a.png")
+    try! fm.createSymbolicLink(atPath: p("dangling.png"), withDestinationPath: "nothing.png")
+    mkfifo(p("fifo.png"), 0o600)
+    func outcome(_ path: String) -> String {
+        switch LocalImage.read(path: path, maxBytes: 100) {
+        case .success(let r): return "ok \(r.data.count)"
+        case .failure(let e): return e.rawValue
+        }
+    }
+    expect("ace-file read: image file", outcome(p("ok.png")), "ok 100")
+    expect("ace-file read: symbolic link to an image", outcome(p("to-ok.png")), "ok 100")
+    expect("ace-file read: symbolic link to a text file is refused", outcome(p("to-text.png")), "not an image file")
+    expect("ace-file read: file over the limit is refused", outcome(p("big.png")), "file is too large")
+    expect("ace-file read: symbolic link to a file over the limit is refused", outcome(p("to-big.png")), "file is too large")
+    expect("ace-file read: symbolic link loop is refused", outcome(p("loop-a.png")), "symbolic link loop")
+    expect("ace-file read: dangling symbolic link", outcome(p("dangling.png")), "file not found")
+    expect("ace-file read: folder is refused", outcome(p("dir.png")), "not a regular file")
+    expect("ace-file read: FIFO is refused without a block", outcome(p("fifo.png")), "not a regular file")
+    expect("ace-file read: '..' to a text file is refused", outcome(p("sub/../secret.txt")), "not an image file")
+    expect("ace-file read: '..' is resolved", outcome(dir + "/../" + (dir as NSString).lastPathComponent + "/ok.png"), "ok 100")
+}
+
+// MARK: Safe open allowlist (ADR-009, review of PR #4)
+
+expect("safe open: allowlist types open",
+       ["a.pdf", "b.PNG", "c.txt", "d.csv", "e.docx", "f.mov"].map {
+           SafeOpen.canOpen(path: $0, isRegularFile: true, isPackage: false, isExecutable: false) },
+       [true, true, true, true, true, true])
+expect("safe open: active or unknown types are only shown in Finder",
+       ["a.html", "b.htm", "c.svg", "d.xhtml", "e.webarchive", "f.jsx", "g.docm", "h.xlsm", "i.ics", "j.vcf",
+        "k.command", "l.alfredworkflow", "m.xml", "noext"].map {
+           SafeOpen.canOpen(path: $0, isRegularFile: true, isPackage: false, isExecutable: false) },
+       Array(repeating: false, count: 14))
+expect("safe open: executable, package or folder is never opened",
+       [SafeOpen.canOpen(path: "a.pdf", isRegularFile: true, isPackage: false, isExecutable: true),
+        SafeOpen.canOpen(path: "a.pdf", isRegularFile: true, isPackage: true, isExecutable: false),
+        SafeOpen.canOpen(path: "a.pdf", isRegularFile: false, isPackage: false, isExecutable: false)],
+       [false, false, false])
+expect("link: protocol-relative //host/path is https",
+       LinkResolver.resolve(href: "//example.com/a/b.html?x=1", baseDir: "/r/docs", repoRoot: "/r"),
+       .openExternal(url: "https://example.com/a/b.html?x=1"))
+
 exit(failures == 0 ? 0 : 1)

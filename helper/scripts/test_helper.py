@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import zlib
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HELPER_DIR = os.path.dirname(HERE)
@@ -36,7 +37,6 @@ CSP_ALLOW = ("default-src 'none'; script-src ace-app:; style-src ace-app: 'unsaf
              "img-src ace-app: ace-file: data: https: http:; font-src ace-app: data:; connect-src 'none'; "
              "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
 CSP_BLOCK = CSP_ALLOW.replace("img-src ace-app: ace-file: data: https: http:", "img-src ace-app: ace-file: data:")
-LINE_PX = 40  # stub renderer: one source line = 40 px
 
 RESULTS = []
 
@@ -88,6 +88,30 @@ def make_fixtures(fix):
     with open(run_cmd, "w") as f:
         f.write("#!/bin/sh\necho must-not-run\n")
     os.chmod(run_cmd, 0o755)
+    # Link targets for the "safe to open" allowlist (ADR-009).
+    with open(os.path.join(fix, "report.html"), "w") as f:
+        f.write("<script>document.title = 'must-not-run'</script>\n")
+    with open(os.path.join(fix, "img dir", "pic.svg"), "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>1</script></svg>\n')
+    with open(os.path.join(fix, "paper.pdf"), "wb") as f:
+        f.write(b"%PDF-1.4\n%%EOF\n")
+    # ace-file: symbolic links and sizes (ADR-010). fix/.git makes fix the repository root (ADR-009 "/" rule).
+    os.makedirs(os.path.join(fix, ".git"), exist_ok=True)
+    os.makedirs(os.path.join(fix, "assets"), exist_ok=True)
+    with open(os.path.join(fix, "assets", "root.png"), "wb") as f:
+        f.write(png_bytes(24, 12, (130, 80, 223)))
+    with open(os.path.join(fix, "secret.txt"), "w") as f:
+        f.write("SECRET-TEXT-NOT-AN-IMAGE\n")
+    for name, size in (("big.png", 65 * 1024 * 1024), ("huge.bin", 65 * 1024 * 1024)):
+        with open(os.path.join(fix, name), "wb") as f:
+            f.truncate(size)  # sparse: no disk space
+    for link, target in (("linked.png", "secret.txt"), ("big-link.png", "big.png"), ("huge-link.png", "huge.bin"),
+                         ("loop1.png", "loop2.png"), ("loop2.png", "loop1.png"),
+                         ("alias.png", os.path.join("img dir", "local.png"))):
+        p = os.path.join(fix, link)
+        if os.path.lexists(p):
+            os.remove(p)
+        os.symlink(target, p)
 
 
 class Recorder(http.server.SimpleHTTPRequestHandler):
@@ -380,6 +404,93 @@ def t_version(ctx):
            "exit=%d stdout=%r" % (r.returncode, r.stdout.strip()))
 
 
+@check("version: one source of truth")
+def t_version_source(ctx):
+    """The root VERSION file is the only place to change the version (review of PR #4, ADR-005)."""
+    vfile = os.path.join(ROOT, "VERSION")
+    if not os.path.exists(vfile):
+        result("version: VERSION file is the source of Info.plist and --version", "FAIL", "%s is missing" % vfile)
+        return
+    with open(vfile) as f:
+        want = f.read().strip()
+    r = subprocess.run([ctx.exe, "--version"], capture_output=True, text=True, timeout=10)
+    got = json.loads(r.stdout.splitlines()[0]).get("version") if r.stdout else None
+    ok = bool(re.fullmatch(r"\d+\.\d+\.\d+", want)) and ctx.version == want and got == want
+    result("version: VERSION file is the source of Info.plist and --version", "PASS" if ok else "FAIL",
+           "VERSION=%r Info.plist=%r --version=%r" % (want, ctx.version, got))
+    with open(os.path.join(ROOT, "packaging", "homebrew", "ace-markdown-live.rb")) as f:
+        formula = f.read()
+    url = re.search(r'^  url "([^"]+)"', formula, re.M)
+    checks_version = "File.read(\"VERSION\")" in formula
+    ok = url and url.group(1).endswith("/v%s.tar.gz" % want) and checks_version
+    result("version: formula url and install check use VERSION", "PASS" if ok else "FAIL",
+           "url=%s; install compares VERSION with the formula version=%s" % (url and url.group(1), checks_version))
+    # Other components (not owned by helper-app): compare only if they exist.
+    others = []
+    init = os.path.join(ROOT, "plugin", "ace_markdown_live", "__init__.py")
+    if os.path.exists(init):
+        with open(init) as f:
+            mv = re.search(r"""__version__\s*=\s*["']([^"']+)["']""", f.read())
+        others.append(("plugin __version__", mv and mv.group(1)))
+    pkg = os.path.join(ROOT, "renderer", "package.json")
+    if os.path.exists(pkg):
+        with open(pkg) as f:
+            others.append(("renderer package.json", json.load(f).get("version")))
+    if not others:
+        result("version: other components agree with VERSION", "SKIP", "plugin/ and renderer/ are not in this tree")
+    else:
+        bad = [(n, v) for n, v in others if v != want]
+        result("version: other components agree with VERSION", "FAIL" if bad else "PASS",
+               "VERSION=%s; %s" % (want, others))
+
+
+@check("page watchdog")
+def t_watchdog(ctx):
+    """A page that never sends pageReady gives a non-fatal error (ADR-003, ADR-011)."""
+    broken = os.path.join(ctx.out, "broken-renderer")
+    os.makedirs(broken, exist_ok=True)
+    with open(os.path.join(broken, "index.html"), "w") as f:
+        f.write('<!doctype html><html><head><meta charset="utf-8"><script src="renderer.js"></script></head>'
+                '<body><main id="content"></main></body></html>\n')
+    with open(os.path.join(broken, "renderer.js"), "w") as f:
+        f.write("throw new Error('boom: renderer init failed');\n")
+    with open(os.path.join(broken, "VERSION"), "w") as f:
+        f.write("broken-1\n")
+    h = Helper(ctx.exe, ctx.out, "watchdog", renderer_dir=broken, extra=["--page-ready-timeout", "1.5"])
+    try:
+        ready, _ = h.hello()
+        m = h.mark()
+        t0 = time.time()
+        h.send({"type": "config", "preview_position": "free", "block_remote_images": False})
+        h.send({"type": "render", "rev": 1, "view_id": 7, "path": None, "base_dir": None, "title": "t",
+                "text": "x", "line": None})
+        err = h.wait_type("error", 6, since=m, code="page_not_ready")
+        dt = time.time() - t0
+        time.sleep(0.3)
+        alive = h.p.poll() is None
+        ok = (ready and err and err.get("fatal") is False and "boom" in err.get("message", "")
+              and 1.2 < dt < 4 and alive)
+        result("page watchdog: no pageReady -> non-fatal error page_not_ready with the page error", "PASS" if ok
+               else "FAIL", "after %.1f s: %s; helper still running=%s"
+               % (dt, err and {k: err[k] for k in ("code", "fatal", "message")}, alive))
+        # The stub page sends pageReady: no watchdog error.
+    finally:
+        h.close()
+        h.kill()
+        h.dump()
+    g = Helper(ctx.exe, ctx.out, "watchdog-ok", extra=["--page-ready-timeout", "1.5"])
+    try:
+        g.start()
+        time.sleep(2.0)
+        errs = g.find("error")
+        result("page watchdog: a page that sends pageReady gives no error", "PASS" if not errs else "FAIL",
+               "errors=%s" % errs)
+    finally:
+        g.close()
+        g.kill()
+        g.dump()
+
+
 @check("start without --stdio shows the start message")
 def t_finder(ctx):
     r = subprocess.run([ctx.exe, "--no-alert"], capture_output=True, text=True, timeout=10)
@@ -508,95 +619,159 @@ def t_stale(ctx, h):
            % ([e["rev"] for e in stale], first, dbg, bool(r6)))
 
 
+# The behavior group below (scroll, links, images) runs two times: with the stub page and, when the
+# bundle exists, with the real renderer (ADR-011). The checks measure the page (data-source-line
+# elements, link texts, image alt texts). They do not use the geometry of the stub.
+
+SCROLL_TEXT = "\n\n".join("row %d" % i for i in range(300))
+
+
+def geo_js(min_line):
+    """The first visible anchor with data-source-line >= min_line: its line and its document top."""
+    return ("var els = Array.prototype.slice.call(document.querySelectorAll('#content [data-source-line]'));"
+            "var e = els.filter(function (x) { return +x.dataset.sourceLine >= %d && x.getClientRects().length; })[0];"
+            "return JSON.stringify({ line: +e.dataset.sourceLine, top: e.getBoundingClientRect().top + window.scrollY,"
+            " max: document.documentElement.scrollHeight - window.innerHeight });" % min_line)
+
+
+@check("render payload")
+def t_payload(ctx, h):
+    """ADR-011: repoRoot in the render payload, and rendered.error is passed to the package."""
+    sub = os.path.join(ctx.fix, "img dir")
+    h.render(30, "x", base_dir=sub, path=os.path.join(sub, "a.md"))
+    p1 = h.eval("return JSON.stringify(window.__aceLastRender)")
+    h.render(31, "x", base_dir=None, path=None)
+    p2 = h.eval("return JSON.stringify(window.__aceLastRender)")
+    ok = p1 == {"baseDir": sub, "repoRoot": ctx.fix} and p2 == {"baseDir": None, "repoRoot": None}
+    result("render payload: repoRoot is the folder with .git, null without base_dir", "PASS" if ok else "FAIL",
+           "in a repository: %s; unsaved buffer: %s" % (p1, p2))
+    r = h.render(32, "__ace_test_render_error__")
+    r2 = h.render(33, "ok")
+    ok = r and r.get("error") is True and r2 and "error" not in r2
+    result("rendered: error true from the page is passed to the package", "PASS" if ok else "FAIL",
+           "failed render -> %s; good render -> %s" % (r and {k: r.get(k) for k in ("rev", "error")},
+                                                      r2 and {k: r2.get(k) for k in ("rev", "error")}))
+
+
 @check("scroll: package to preview")
-def t_scroll_in(ctx, h):
-    text = "\n".join("row %d" % i for i in range(300))
-    h.render(7, text, line=0)
+def t_scroll_in(ctx, h, pre="", rev=7):
+    h.render(rev, SCROLL_TEXT, line=0)
     time.sleep(0.3)
+    g = h.eval(geo_js(120))
     m = h.mark()
-    h.send({"type": "scroll", "view_id": 7, "line": 30.5})
+    h.send({"type": "scroll", "view_id": 7, "line": g["line"]})
     time.sleep(0.5)
     y = h.eval("return window.scrollY")
-    h.send({"type": "scroll", "view_id": 99, "line": 200})
+    h.send({"type": "scroll", "view_id": 99, "line": 500})
     time.sleep(0.4)
     y2 = h.eval("return window.scrollY")
     echoed = h.find("scroll", since=m)
-    ok = abs(y - 30.5 * LINE_PX) <= 2 and y2 == y and not echoed
-    result("scroll: package to preview (programmatic, no echo)", "PASS" if ok else "FAIL",
-           "line 30.5 -> scrollY=%s (want %d); scroll for other view_id -> scrollY=%s; scroll events back=%d"
-           % (y, 30.5 * LINE_PX, y2, len(echoed)))
+    want = min(g["top"], g["max"])
+    ok = abs(y - want) <= 2 and y2 == y and not echoed
+    result(pre + "scroll: package to preview (programmatic, no echo)", "PASS" if ok else "FAIL",
+           "line %s -> scrollY=%s (anchor top %.1f); scroll for other view_id -> scrollY=%s; scroll events back=%d"
+           % (g["line"], y, want, y2, len(echoed)))
 
 
 @check("scroll: preview to package")
-def t_scroll_out(ctx, h):
+def t_scroll_out(ctx, h, pre=""):
+    g = h.eval(geo_js(200))
     m = h.mark()
     # WebKit dispatches scroll events at rendering updates. It suspends them while the page is occluded
     # (for example, a locked console). The synthetic event makes the check independent of this; the path
     # under test (page listener -> postMessage -> helper -> package) is the same.
-    h.eval("window.scrollTo(0, 2000); window.dispatchEvent(new Event('scroll')); return window.scrollY")
+    h.eval("window.scrollTo(0, %f); window.dispatchEvent(new Event('scroll')); return window.scrollY" % g["top"])
     ev = h.wait_type("scroll", 5, since=m)
-    ok = ev and ev.get("view_id") == 7 and abs(ev.get("line", -1) - 2000 / LINE_PX) < 0.05
-    result("scroll: preview to package", "PASS" if ok else "FAIL",
-           "user scroll to y=2000 -> %s" % (ev and {k: ev[k] for k in ("type", "view_id", "line")}))
+    ok = ev and ev.get("view_id") == 7 and abs(ev.get("line", -1) - g["line"]) < 0.5
+    result(pre + "scroll: preview to package", "PASS" if ok else "FAIL",
+           "user scroll to the top of line %s (y=%.1f) -> %s"
+           % (g["line"], g["top"], ev and {k: ev[k] for k in ("type", "view_id", "line")}))
+
+
+def click_js(text):
+    return ("var a = Array.prototype.slice.call(document.querySelectorAll('#content a')).filter(function (x) {"
+            " return x.textContent === %s; })[0]; if (!a) return 0; a.click(); return 1;" % json.dumps(text))
 
 
 @check("links")
-def t_links(ctx, h):
+def t_links(ctx, h, pre="", rev=8):
     fix = ctx.fix
-    text = "\n".join([
+    text = "\n\n".join([
         "[doc](other%20doc.md#Some%20Heading)",
         "[web](http://127.0.0.1:%d/page.html)" % ctx.port,
         "[js](javascript:alert(1))",
         "[png](img%20dir/local.png)",
         "[cmd](run.command)",
         "[missing](nope.pdf)",
+        "[html](report.html)",
+        "[svg](img%20dir/pic.svg)",
+        "[pdf](paper.pdf)",
+        "[proto](//127.0.0.1:%d/proto.html)" % ctx.port,
     ])
-    h.render(8, text, base_dir=fix, path=os.path.join(fix, "index.md"))
+    h.render(rev, text, base_dir=fix, path=os.path.join(fix, "index.md"))
     n_req = len(Recorder.requests)
 
-    def click(i):
+    def click(label):
         m = h.mark()
-        h.eval("document.querySelectorAll('#content a')[%d].click(); return 1" % i)
+        found = h.eval(click_js(label))
         time.sleep(0.4)
-        return m
+        return m, found
 
-    m = click(0)
+    def ext_of(m):
+        return [(e["action"], e["target"]) for e in h.find("test_external", since=m)]
+
+    m, _ = click("doc")
     op = h.wait_type("open", 2, since=m)
     want = os.path.join(fix, "other doc.md")
-    result("link: relative .md -> open message", "PASS" if op and op.get("path") == want
+    result(pre + "link: relative .md -> open message", "PASS" if op and op.get("path") == want
            and op.get("fragment") == "Some Heading" and op.get("view_id") == 7 else "FAIL",
            "%s" % (op and {k: op[k] for k in ("path", "fragment", "view_id")}))
 
-    m = click(1)
-    ext = h.find("test_external", since=m)
+    m, _ = click("web")
+    ext = ext_of(m)
     st = h.state()
     reqs = [r for r in Recorder.requests[n_req:] if r["path"].startswith("/page.html")]
-    ok = (len(ext) == 1 and ext[0]["action"] == "open_url" and ext[0]["target"].endswith("/page.html")
+    ok = (len(ext) == 1 and ext[0][0] == "open_url" and ext[0][1].endswith("/page.html")
           and st["url"] == "ace-app:///index.html" and not reqs)
-    result("link: http -> default browser, no navigation in the web view", "PASS" if ok else "FAIL",
-           "external=%s; web view url=%s; requests to server=%d" % (
-               [(e["action"], e["target"]) for e in ext], st["url"], len(reqs)))
+    result(pre + "link: http -> default browser, no navigation in the web view", "PASS" if ok else "FAIL",
+           "external=%s; web view url=%s; requests to server=%d" % (ext, st["url"], len(reqs)))
 
-    m = click(2)
+    m, found = click("js")
     nothing = not h.find("test_external", since=m) and not h.find("open", since=m)
-    result("link: javascript: is ignored", "PASS" if nothing and h.state()["url"] == "ace-app:///index.html"
-           else "FAIL", "no action=%s" % nothing)
+    result(pre + "link: javascript: is ignored", "PASS" if nothing and h.state()["url"] == "ace-app:///index.html"
+           else "FAIL", "no action=%s (the page has an anchor for it: %s)" % (nothing, bool(found)))
 
-    m = click(3)
-    ext = h.find("test_external", since=m)
-    result("link: other local file opens with the default application", "PASS" if len(ext) == 1
-           and ext[0]["action"] == "open_file" and ext[0]["target"] == os.path.join(fix, "img dir", "local.png")
-           else "FAIL", "%s" % [(e["action"], e["target"]) for e in ext])
+    m, _ = click("png")
+    ext = ext_of(m)
+    result(pre + "link: other local file opens with the default application", "PASS"
+           if ext == [("open_file", os.path.join(fix, "img dir", "local.png"))] else "FAIL", "%s" % ext)
 
-    m = click(4)
-    ext = h.find("test_external", since=m)
-    result("link: executable local file is only shown in Finder", "PASS" if len(ext) == 1
-           and ext[0]["action"] == "reveal_file" else "FAIL", "%s" % [(e["action"], e["target"]) for e in ext])
+    m, _ = click("pdf")
+    ext = ext_of(m)
+    result(pre + "link: .pdf is on the allowlist -> open", "PASS"
+           if ext == [("open_file", os.path.join(fix, "paper.pdf"))] else "FAIL", "%s" % ext)
 
-    m = click(5)
-    ext = h.find("test_external", since=m)
+    m, _ = click("cmd")
+    ext = ext_of(m)
+    result(pre + "link: executable local file is only shown in Finder", "PASS" if len(ext) == 1
+           and ext[0][0] == "reveal_file" else "FAIL", "%s" % ext)
+
+    for label, name in (("html", "report.html"), ("svg", os.path.join("img dir", "pic.svg"))):
+        m, _ = click(label)
+        ext = ext_of(m)
+        result(pre + "link: .%s is not on the allowlist -> only shown in Finder (ADR-009)" % label, "PASS"
+               if ext == [("reveal_file", os.path.join(fix, name))] else "FAIL", "%s" % ext)
+
+    m, _ = click("proto")
+    ext = ext_of(m)
+    result(pre + "link: protocol-relative //host/path -> https in the browser", "PASS"
+           if ext == [("open_url", "https://127.0.0.1:%d/proto.html" % ctx.port)] else "FAIL",
+           "external=%s; open=%s" % (ext, [e.get("path") for e in h.find("open", since=m)]))
+
+    m, _ = click("missing")
+    ext = ext_of(m)
     logs = [e["message"] for e in h.find("log", since=m)]
-    result("link: missing local file -> log only", "PASS" if not ext and any("not found" in l for l in logs)
+    result(pre + "link: missing local file -> log only", "PASS" if not ext and any("not found" in l for l in logs)
            else "FAIL", "external=%d logs=%s" % (len(ext), logs))
 
 
@@ -635,14 +810,28 @@ return JSON.stringify({ images: imgs.map(function (i) { return { alt: i.alt, src
   w: i.naturalWidth }; }), violations: window.__aceTest.violations.slice() });
 """
 
+# Loads each URL in a detached Image element. Result: naturalWidth, 0 on error, -1 on timeout.
+PROBE_JS = """
+var cases = %s; var out = {};
+await Promise.all(Object.keys(cases).map(function (k) { return new Promise(function (res) {
+  var i = new Image();
+  i.onload = function () { out[k] = i.naturalWidth; res(); };
+  i.onerror = function () { out[k] = 0; res(); };
+  setTimeout(function () { if (!(k in out)) out[k] = -1; res(); }, 6000);
+  i.src = cases[k]; }); }));
+return JSON.stringify(out);
+"""
+
 
 def images_text(ctx):
     lines = ["![rel](img%20dir/local.png)", "![md](notes.md)", "![missing](nope.png)",
              "![loopback](http://127.0.0.1:%d/http.png?case=loopback)" % ctx.port,
-             "![data](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==)"]
+             "![data](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==)",
+             "![link-txt](linked.png)", "![link-big](big-link.png)", "![link-huge](huge-link.png)",
+             "![big](big.png)", "![loop](loop1.png)", "![alias](alias.png)", "![root](/assets/root.png)"]
     if ctx.qualified:
         lines.append("![qualified](http://ace-test.localtest.me:%d/http.png?case=qualified)" % ctx.port)
-    return "\n".join(lines)
+    return "\n\n".join(lines)
 
 
 def by_alt(res, alt):
@@ -653,38 +842,77 @@ def by_alt(res, alt):
 
 
 @check("images")
-def t_images(ctx, h):
+def t_images(ctx, h, pre="", rev=20):
     h.eval("window.__aceTest.violations.length = 0; return 1")
     n_req = len(Recorder.requests)
     m = h.mark()
-    h.render(20, images_text(ctx), base_dir=ctx.fix, path=os.path.join(ctx.fix, "index.md"))
+    h.render(rev, images_text(ctx), base_dir=ctx.fix, path=os.path.join(ctx.fix, "index.md"))
     res = h.eval(IMG_JS, timeout=20)
-    h.snapshot("images-default.png")
+    if not pre:
+        h.snapshot("images-default.png")
     reqs = Recorder.requests[n_req:]
     refused = {os.path.basename(e["path"]): e["reason"] for e in h.find("test_file_refused", since=m)}
+    w = {i["alt"]: i["w"] for i in res["images"]}
     rel, md, missing = by_alt(res, "rel"), by_alt(res, "md"), by_alt(res, "missing")
-    result("ace-file: serves a relative local image (path with a space)", "PASS" if rel.get("w") == 40
+    result(pre + "ace-file: serves a relative local image (path with a space)", "PASS" if rel.get("w") == 40
            and "img%20dir/local.png" in rel.get("src", "") else "FAIL", "src=%s naturalWidth=%s"
            % (rel.get("src"), rel.get("w")))
-    result("ace-file: refuses a file that is not an image", "PASS" if md.get("w") == 0
+    result(pre + "ace-file: refuses a file that is not an image", "PASS" if md.get("w") == 0
            and refused.get("notes.md") == "not an image file" else "FAIL",
-           "notes.md naturalWidth=%s; refused=%s" % (md.get("w"), refused))
-    result("ace-file: missing image fails", "PASS" if missing.get("w") == 0
-           and refused.get("nope.png") == "file not found" else "FAIL", "naturalWidth=%s" % missing.get("w"))
+           "notes.md naturalWidth=%s; refused=%s" % (md.get("w"), refused.get("notes.md")))
+    result(pre + "ace-file: missing image fails", "PASS" if missing.get("w") == 0
+           and refused.get("nope.png") == "file not found" else "FAIL",
+           "naturalWidth=%s; refused=%s" % (missing.get("w"), refused.get("nope.png")))
+    # Symbolic links (review of PR #4, MAJOR): the checks apply to the final target.
+    for alt, name, reason, what in (
+            ("link-txt", "linked.png", "not an image file", "symbolic link to a text file"),
+            ("link-huge", "huge-link.png", "not an image file", "symbolic link to a 65 MB non-image file"),
+            ("link-big", "big-link.png", "file is too large", "symbolic link to a 65 MB .png file"),
+            ("big", "big.png", "file is too large", "65 MB .png file"),
+            ("loop", "loop1.png", "symbolic link loop", "symbolic link loop")):
+        result(pre + "ace-file: refuses a %s" % what, "PASS" if w.get(alt) == 0 and refused.get(name) == reason
+               else "FAIL", "%s naturalWidth=%s; refused=%r (want %r)" % (name, w.get(alt), refused.get(name), reason))
+    result(pre + "ace-file: serves a symbolic link to an image", "PASS" if w.get("alias") == 40 else "FAIL",
+           "alias.png -> img dir/local.png naturalWidth=%s; refused=%s" % (w.get("alias"), refused.get("alias.png")))
+    result(pre + "ace-file: /path is relative to the repository root, as links (ADR-009)", "PASS"
+           if w.get("root") == 24 else "FAIL", "![](/assets/root.png) in %s (has .git) naturalWidth=%s; src=%s"
+           % (ctx.fix, w.get("root"), by_alt(res, "root").get("src")))
     lo = by_alt(res, "loopback")
-    result("remote image: http 127.0.0.1 loads (default policy)", "PASS" if lo.get("w") == 64 else "FAIL",
+    result(pre + "remote image: http 127.0.0.1 loads (default policy)", "PASS" if lo.get("w") == 64 else "FAIL",
            "naturalWidth=%s" % lo.get("w"))
     if ctx.qualified:
         q = by_alt(res, "qualified")
-        result("remote image: http qualified host loads (ATS key, R-01)", "PASS" if q.get("w") == 64
+        result(pre + "remote image: http qualified host loads (ATS key, R-01)", "PASS" if q.get("w") == 64
                and q.get("src", "").startswith("http:") else "FAIL",
                "ace-test.localtest.me naturalWidth=%s currentSrc=%s" % (q.get("w"), q.get("src")))
     else:
-        result("remote image: http qualified host loads (ATS key, R-01)", "SKIP", "no DNS for localtest.me")
-    result("remote image: no Referer header", "PASS" if reqs and all(not r["referer"] for r in reqs) else "FAIL",
-           "requests=%d referers=%s" % (len(reqs), [r["referer"] for r in reqs]))
-    result("images: no CSP violation with the default policy", "PASS" if not res["violations"] else "FAIL",
+        result(pre + "remote image: http qualified host loads (ATS key, R-01)", "SKIP", "no DNS for localtest.me")
+    result(pre + "remote image: no Referer header", "PASS" if reqs and all(not r["referer"] for r in reqs)
+           else "FAIL", "requests=%d referers=%s" % (len(reqs), [r["referer"] for r in reqs]))
+    result(pre + "images: no CSP violation with the default policy", "PASS" if not res["violations"] else "FAIL",
            "violations=%s" % res["violations"])
+
+    # Raw ace-file: URLs with "..", encoded separators and encoded characters (not made by a renderer).
+    base = "ace-file://" + quote(ctx.fix)
+    cases = {
+        "dots_ok": base + "/img%20dir/..%2Fimg%20dir%2Flocal.png",
+        "dots_txt": base + "/img%20dir/..%2Fsecret.txt",
+        "dots_link": base + "/img%20dir/..%2Flinked.png",
+        "enc_dot_txt": base + "/secret%2Etxt",
+        "enc_png_suffix": base + "/secret.txt%23.png",
+        "nul": base + "/assets/root%00.png",
+        "double": base + "/img%2520dir/local.png",
+    }
+    m = h.mark()
+    probe = h.eval(PROBE_JS % json.dumps(cases), timeout=20)
+    time.sleep(0.2)
+    refusals = [(e["path"], e["reason"]) for e in h.find("test_file_refused", since=m)]
+    want = {"dots_ok": 40, "dots_txt": 0, "dots_link": 0, "enc_dot_txt": 0, "enc_png_suffix": 0, "nul": 0,
+            "double": 0}
+    reasons = sorted({r for _, r in refusals})
+    ok = probe == want and len(refusals) == 6
+    result(pre + "ace-file: '..', %2F, %2E, %00 and double encoding are safe", "PASS" if ok else "FAIL",
+           "naturalWidth=%s; %d refusals, reasons=%s" % (probe, len(refusals), reasons))
     ctx.n_remote = 2 if ctx.qualified else 1
 
 
@@ -950,6 +1178,12 @@ def t_real_renderer(ctx):
         result("real renderer: Mermaid renders under the CSP (R-02)", "PASS" if ok else "FAIL",
                "rendered=%s; svgs=%s; anchors=%s; local image naturalWidth=%s; CSP violations=%s"
                % (bool(r), res["svgs"], res["anchors"], res["img"], res["violations"]))
+        # ADR-011 behavior of the shipped renderer inside the real helper (review of PR #4).
+        pre = "real renderer: "
+        t_scroll_in(ctx, h, pre, rev=2)
+        t_scroll_out(ctx, h, pre)
+        t_links(ctx, h, pre, rev=3)
+        t_images(ctx, h, pre, rev=4)
     finally:
         h.close()
         h.kill()
@@ -1058,8 +1292,10 @@ def main():
     t_core(ctx)
     t_bundle(ctx)
     t_version(ctx)
+    t_version_source(ctx)
     t_finder(ctx)
     t_renderer_missing(ctx)
+    t_watchdog(ctx)
     t_mismatch(ctx)
 
     h = Helper(ctx.exe, ctx.out, "main")
@@ -1077,6 +1313,7 @@ def main():
         t_nav_guard(ctx, h)
         t_images(ctx, h)
         t_block(ctx, h)
+        t_payload(ctx, h)
         t_large(ctx, h)
         t_focus(ctx, h)  # last: the positive control activates the helper
         t_eof(ctx, h)

@@ -1,6 +1,5 @@
 import AceMarkdownLiveCore
 import AppKit
-import UniformTypeIdentifiers
 import WebKit
 
 /// The application controller: protocol commands, window, web view, page messages.
@@ -29,6 +28,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     var pageNavigation: WKNavigation?
     var pageCommitted = false
     var pageReady = false
+    var pageWatchdog: Timer?
+    /// The last error that the page reported (see the error capture script in makeWindow).
+    var lastPageError: String?
 
     // Lifecycle.
     let parentPID = getppid()
@@ -80,6 +82,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         cfg.setURLSchemeHandler(fileHandler, forURLScheme: "ace-file")
         cfg.userContentController.add(self, name: "ace")
         cfg.websiteDataStore = .nonPersistent()
+        // Error capture before the page scripts run (ADR-011 watchdog). A native user script is not
+        // subject to the page CSP. A page script that fails while it loads cannot report its error itself.
+        let errorCapture = """
+        window.addEventListener('error', function (e) {
+          try { window.webkit.messageHandlers.ace.postMessage({ type: 'error', message: String(e.message) }); } catch (x) {}
+        });
+        """
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: errorCapture, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if options.testHooks {
             // Records CSP violations for the tests. Native user scripts are not subject to the page CSP.
             let js = """
@@ -291,9 +302,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func loadPage() {
         pageReady = false
         pageCommitted = false
+        lastPageError = nil
         var req = URLRequest(url: URL(string: AceProtocol.pageURL)!)
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         pageNavigation = webView.load(req)
+        startPageWatchdog()
+    }
+
+    /// pageReady watchdog (ADR-003 "Errors", ADR-011). If the page does not send `pageReady` in
+    /// `options.pageReadyTimeout` seconds, the helper sends one non-fatal `error` with the code
+    /// `page_not_ready` and the last page error. It does not stop: a later `pageReady` still operates.
+    func startPageWatchdog() {
+        pageWatchdog?.invalidate()
+        let nav = pageNavigation
+        pageWatchdog = Timer.scheduledTimer(withTimeInterval: options.pageReadyTimeout, repeats: false) { [weak self] _ in
+            guard let self, !self.pageReady, self.pageNavigation === nav else { return }
+            let detail = self.lastPageError.map { " Last page error: \($0)" } ?? " No page error was reported."
+            Output.send(["type": "error", "code": "page_not_ready", "fatal": false,
+                         "message": "AceMarkdownLive: The preview page did not start in \(self.options.pageReadyTimeout) s."
+                             + detail])
+            Output.diag("page watchdog: no pageReady after \(self.options.pageReadyTimeout) s")
+        }
     }
 
     func callRender(_ msg: [String: Any], line: Double?) {
@@ -302,6 +331,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             "viewId": jsonInt(msg["view_id"]) ?? 0,
             "text": (msg["text"] as? String) ?? "",
             "baseDir": (msg["base_dir"] as? String).map { $0 as Any } ?? NSNull(),
+            // ADR-011: an image path that starts with "/" is relative to the repository root (as links, ADR-009).
+            "repoRoot": repoRoot(of: msg["base_dir"] as? String).map { $0 as Any } ?? NSNull(),
             "line": line.map { $0 as Any } ?? NSNull(),
         ]
         webView.callAsyncJavaScript("return await window.AceRenderer.render(p)", arguments: ["p": payload],
@@ -333,6 +364,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 return
             }
             pageReady = true
+            pageWatchdog?.invalidate()
             Output.diag("page ready (renderer \(body["version"] as? String ?? "?"))")
             if options.testHooks {
                 Output.send(["type": "test_page_ready", "version": body["version"] as? String ?? "",
@@ -344,8 +376,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard let rev = jsonInt(body["rev"]) else { return }
             if rev > lastForwardedRev {
                 lastForwardedRev = rev
-                Output.send(["type": "rendered", "rev": rev, "view_id": jsonInt(body["viewId"]) ?? lastViewId ?? 0,
-                             "ms": jsonInt(body["ms"]) ?? Int(jsonDouble(body["ms"]) ?? 0)])
+                var out: [String: Any] = ["type": "rendered", "rev": rev,
+                                          "view_id": jsonInt(body["viewId"]) ?? lastViewId ?? 0,
+                                          "ms": jsonInt(body["ms"]) ?? Int(jsonDouble(body["ms"]) ?? 0)]
+                // ADR-011: the page could not render this rev. The package gets the flag unchanged.
+                if body["error"] as? Bool == true { out["error"] = true }
+                Output.send(out)
             }
         case "scroll":
             guard let line = jsonDouble(body["line"]) else { return }
@@ -357,7 +393,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "log":
             Output.diag("page \(body["level"] as? String ?? "info"): \(body["message"] as? String ?? "")")
         case "error":
-            Output.log("warning", "renderer error: \(body["message"] as? String ?? "")")
+            let text = body["message"] as? String ?? ""
+            lastPageError = text
+            Output.log("warning", "renderer error: \(text)")
         default:
             Output.diag("ignored page message type \(type)")
         }
@@ -403,26 +441,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
-    /// A local file opens with its default application only if it cannot run code.
-    /// Applications, packages, folders, executables, scripts, installers and disk images
-    /// are shown in Finder instead (ADR-009).
+    /// A local file opens with its default application only if its extension is on the allowlist
+    /// (`SafeOpen`, ADR-009). All other files, folders, packages and executables are shown in Finder.
     static func isSafeToOpen(_ url: URL) -> Bool {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isPackageKey, .contentTypeKey]
-        guard let rv = try? url.resourceValues(forKeys: keys), rv.isRegularFile == true, rv.isPackage != true else {
-            return false
-        }
-        if FileManager.default.isExecutableFile(atPath: url.path) { return false }
-        let blockedExt: Set<String> = ["app", "command", "tool", "workflow", "terminal", "scpt", "scptd", "applescript",
-                                       "jar", "pkg", "mpkg", "dmg", "webloc", "inetloc", "fileloc", "url",
-                                       "prefpane", "saver", "mobileconfig", "action", "definition", "shortcut", "sh",
-                                       "zsh", "bash", "py", "rb", "pl", "js", "osax", "kext", "plugin", "bundle"]
-        if blockedExt.contains(url.pathExtension.lowercased()) { return false }
-        if let t = rv.contentType {
-            let blocked: [UTType] = [.executable, .application, .applicationBundle, .script, .shellScript,
-                                     .unixExecutable, .package, .bundle, .diskImage, .internetLocation, .archive]
-            if blocked.contains(where: { t.conforms(to: $0) }) { return false }
-        }
-        return true
+        let resolved = url.resolvingSymlinksInPath()
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isPackageKey]
+        guard let rv = try? resolved.resourceValues(forKeys: keys) else { return false }
+        // Both names must be on the allowlist: the name in the link and the final target.
+        return SafeOpen.canOpen(path: url.path, isRegularFile: rv.isRegularFile == true, isPackage: rv.isPackage == true,
+                                isExecutable: FileManager.default.isExecutableFile(atPath: resolved.path))
+            && SafeOpen.canOpen(path: resolved.path, isRegularFile: rv.isRegularFile == true,
+                                isPackage: rv.isPackage == true,
+                                isExecutable: FileManager.default.isExecutableFile(atPath: resolved.path))
     }
 
     /// The root of the git repository that contains `dir` (a folder with `.git`), or `nil`.

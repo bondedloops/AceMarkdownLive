@@ -25,8 +25,11 @@ public enum LinkResolver {
     ///     A path that starts with `/` is relative to this root, as on GitHub.
     ///     Without a repository, such a path is an absolute file system path.
     public static func resolve(href rawHref: String, baseDir: String?, repoRoot: String?) -> LinkAction {
-        let href = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
+        var href = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
         if href.isEmpty { return .ignore(reason: "empty link") }
+        // A protocol-relative URL ("//host/path") is a web link. The renderer uses https for such
+        // images; links use the same rule (ADR-009).
+        if href.hasPrefix("//") { href = "https:" + href }
         if href.hasPrefix("#") { return .ignore(reason: "fragment in the same document") }
 
         if let scheme = schemeOf(href) {
@@ -103,5 +106,29 @@ public enum LinkResolver {
             return nil
         }
         return s.lowercased()
+    }
+}
+
+/// The files that a link can open with their default application (ADR-009). This is an allowlist:
+/// all other local files are only shown in Finder. The list has no types that can contain active
+/// content that runs when the file opens (for example `html`, `svg`, `xml`, macro documents, scripts).
+public enum SafeOpen {
+    public static let allowedExtensions: Set<String> = [
+        // Images.
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "avif",
+        // Documents and plain data.
+        "pdf", "txt", "text", "csv", "tsv", "log", "rtf",
+        "docx", "xlsx", "pptx", "pages", "numbers", "key", "odt", "ods", "odp", "epub",
+        // Audio and video.
+        "mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "mp4", "m4v", "mov",
+    ]
+
+    /// - Parameters:
+    ///   - isRegularFile: the path is a regular file (after symbolic links).
+    ///   - isPackage: the path is a package (for example an application).
+    ///   - isExecutable: the file has an execute permission.
+    public static func canOpen(path: String, isRegularFile: Bool, isPackage: Bool, isExecutable: Bool) -> Bool {
+        guard isRegularFile, !isPackage, !isExecutable else { return false }
+        return allowedExtensions.contains((path as NSString).pathExtension.lowercased())
     }
 }
