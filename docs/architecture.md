@@ -487,8 +487,11 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 
 - The helper is the application bundle `AceMarkdownLive Preview.app`. Its executable is `Contents/MacOS/AceMarkdownLivePreview`. The executable name has no space.
 - The package examines these locations, in this sequence. It uses the first location that has an executable file:
-  1. The setting `helper_path`. The value can be the `.app` bundle or the executable in it.
-  2. `/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Apple Silicon).
+  1. The setting `helper_path`. The value can be the `.app` bundle or the executable in it. A `~` at the start is expanded.
+  2. Development checkout (D-31, change 2026-12-12): if the package folder (`sublime.packages_path()/AceMarkdownLive`) is a symbolic link, the package resolves it. If the target is `<checkout>/plugin`, the package uses `<checkout>/build/AceMarkdownLive Preview.app`.
+  3. `/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Apple Silicon).
+- The package examines the locations again at each start of the helper. It does not keep a result from an earlier start. Thus, a `brew install` or `make helper` after a failed start operates without a restart of Sublime Text.
+- A location operates only if the executable exists and has execute permission. A `.app` bundle without the executable is skipped, and the package writes the reason to the console.
 - The `opt` path is a symbolic link that Homebrew keeps. It does not change when the version changes.
 - The package does not call `brew` and does not use `PATH`. A Sublime Text process that starts from the Dock does not have the shell `PATH`. A Homebrew installation in a custom prefix is Tier 3. These users use `helper_path`.
 
@@ -555,6 +558,8 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
   > AceMarkdownLive: The preview helper is not installed. Run this command in Terminal:
   >
   > `brew install bondedloops/tap/ace-markdown-live`
+  >
+  > Examined locations: (one line for each location of the discovery list, with the reason, for example "not set", "not found", "not executable") (REQ-106).
   >
   > If the installation fails with a compiler error, run `xcode-select --install` first. Then run the command again.
 
@@ -831,6 +836,19 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - The large-buffer limits of ADR-003 are in bytes of UTF-8. 1 KB is 1024. The package measures the bytes when the shown view changes and at each `render`. Between these, it multiplies `view.size()` by the last bytes for each character. Reason: to encode the buffer on each key press is too slow.
 - The package shows a mismatch dialog one time. After that, the next failure shows only a status message.
 - Key bindings: the package sets no key binding. `Default.sublime-keymap` contains a commented example. Reason: a default binding can conflict with the bindings of the user or of a different package.
+
+### ADR-012: Commands, Command Palette, key binding and context menu
+
+- Status: Accepted (2026-12-12).
+- Context: REQ-100 to REQ-104. Sublime Text has no API to register a previewer for a file type.
+- Decision:
+  - Window commands: `ace_markdown_live_open_preview`, `ace_markdown_live_close_preview`, `ace_markdown_live_toggle_preview` (kept).
+  - Each command has `is_visible()` and `is_enabled()`. They return `true` only if the active view matches the scope `text.html.markdown`. The close command is also enabled when the preview is visible.
+  - `AceMarkdownLive.sublime-commands` has the three captions of REQ-101.
+  - `Default (OSX).sublime-keymap`: `super+alt+m` runs the toggle command with the context `{"key": "selector", "operator": "equal", "operand": "text.html.markdown"}`.
+  - `Context.sublime-menu`: the entry `Open in AceMarkdownLive` runs the open command. It uses the same `is_visible()`, so it shows only in Markdown views.
+- Consequences: In a Markdown view, ⌘⇧P and the word "preview" show these commands together with the commands of other preview packages.
+- Rejected options: a separate "previewer" registry. It does not exist in Sublime Text.
 
 ## 5. Performance
 
