@@ -7,8 +7,16 @@ SMALL_LIMIT = 200 * KB
 LARGE_LIMIT = 2 * MB
 
 
+def utf8_size(text):
+    """The size of a buffer for the limits: bytes, not characters."""
+    return len(text.encode("utf-8", "replace"))
+
+
 def timing(size):
-    """Return (delay, max_wait) in seconds. max_wait None means: no maximum."""
+    """Return (delay, max_wait) in seconds. max_wait None means: no maximum.
+
+    size is in bytes of UTF-8.
+    """
     if size <= SMALL_LIMIT:
         return 0.05, 0.25
     if size <= LARGE_LIMIT:

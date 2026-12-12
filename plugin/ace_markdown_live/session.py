@@ -48,6 +48,7 @@ class Session:
         self.rev = 0
         self._process = None
         self._shown_buffer_id = None
+        self._bytes_per_char = 1.0  # of the shown buffer
         self._rendered_view_id = None  # view of the last render message
         self._last_render = None
         self._last_scroll = None
@@ -98,7 +99,7 @@ class Session:
         if shown is None:
             return
         self._dirty = True
-        size = shown.size()
+        size = self._byte_size(shown)
         self.host.large_file(shown, debounce.is_large(size))
         if self.visible and self.state == READY:
             self._debouncer.change(size)
@@ -142,10 +143,24 @@ class Session:
             return
         self.shown_view_id = view.id()
         self._shown_buffer_id = view.buffer_id()
-        self.host.large_file(view, debounce.is_large(view.size()))
+        self._bytes_per_char = 1.0
+        # A UTF-8 character has 4 bytes or less. Smaller buffers cannot pass a limit.
+        if view.size() * 4 > debounce.SMALL_LIMIT:
+            self._measure(view, self.host.view_text(view))
+        self.host.large_file(view, debounce.is_large(self._byte_size(view)))
         self._sync.reset(view)
         self._dirty = True
         self._send_now()
+
+    # ------------------------------------------------------------ buffer size
+
+    def _measure(self, view, text):
+        self._bytes_per_char = debounce.utf8_size(text) / max(1, view.size())
+
+    def _byte_size(self, view):
+        """UTF-8 bytes. Exact at a view change and at a render, estimated
+        between them: to encode on each key press is too slow."""
+        return int(round(view.size() * self._bytes_per_char))
 
     # ------------------------------------------------------------ helper life
 
@@ -298,12 +313,15 @@ class Session:
         switched = view.id() != self._rendered_view_id
         line = self._sync.reset(view) if switched else None
         path = view.file_name()
+        text = self.host.view_text(view)
+        self._measure(view, text)
+        self.host.large_file(view, debounce.is_large(self._byte_size(view)))
         self.rev += 1
         message = protocol.render(
             self.rev, view.id(), path,
             os.path.dirname(path) if path else None,
             os.path.basename(path) if path else (view.name() or "untitled"),
-            self.host.view_text(view), line)
+            text, line)
         self._dirty = self._due = False
         self._rendered_view_id = view.id()
         self._last_render = message

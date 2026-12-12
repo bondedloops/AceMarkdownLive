@@ -190,6 +190,37 @@ class RenderTest(SessionCase):
         self.clock.advance(1001)
         self.assertEqual(len(self.of("render")), 3)
 
+    def test_large_limit_counts_utf8_bytes(self):
+        self.view.text = "\u4e2d" * 800_000  # 0.8 M characters, 2.4 MB
+        self.open_preview()
+        self.assertIn("ace_markdown_live", self.view.status)
+        for _ in range(5):  # typing with pauses of less than 1 s
+            self.edit()
+            self.clock.advance(500)
+        self.assertEqual(len(self.of("render")), 1)
+        self.clock.advance(600)
+        self.assertEqual(len(self.of("render")), 2)
+
+    def test_small_limit_counts_utf8_bytes(self):
+        self.view.text = "\u4e2d" * 100_000  # 300 KB: the 300 ms tier
+        self.open_preview()
+        self.edit()
+        self.clock.advance(250)
+        self.assertEqual(len(self.of("render")), 1)
+        self.clock.advance(60)
+        self.assertEqual(len(self.of("render")), 2)
+
+    def test_byte_size_follows_the_content(self):
+        self.open_preview()
+        self.view.text = "\U0001F389" * 600_000  # pasted: 2.4 MB in 0.6 M characters
+        self.session.view_modified(self.view)
+        self.clock.advance(1100)
+        self.rendered()
+        self.assertIn("ace_markdown_live", self.view.status)
+        self.edit()
+        self.clock.advance(900)
+        self.assertEqual(len(self.of("render")), 2, "large tier after the render")
+
     def test_follow_active_markdown_view(self):
         self.open_preview()
         other = FakeView("# Other\n" + LINES, path="/tmp/doc/b.md")
