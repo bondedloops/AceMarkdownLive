@@ -77,6 +77,8 @@ The preview must also show Mermaid diagrams.
 
 - REQ-70: All renderer code (JavaScript, CSS, fonts) is in the package. The renderer operates offline.
 - REQ-71: The package must not send document content to a network service. It does not use the GitHub Markdown API.
+- REQ-72: By default, the preview loads remote images (`http` and `https`) in the document, as GitHub does.
+- REQ-73: A setting (`block_remote_images`) stops the preview from loading remote images.
 
 ### 3.8 Installation
 
@@ -99,7 +101,7 @@ The preview must also show Mermaid diagrams.
 
 ## 5. Open questions
 
-- Q-01: Must the preview load remote images (`https://...`) in the document? GitHub shows them. But a remote image is a network request. Proposed default: load remote images, with a setting to block them.
+None at this time.
 
 ## 6. Decisions log
 
@@ -120,3 +122,4 @@ The preview must also show Mermaid diagrams.
 | D-13 | 2026-12-12 | The repository is private until v1 operates correctly. Then it becomes public. | User requirement. Package Control and Homebrew need a public repository. |
 | D-14 | 2026-12-12 | All git and GitHub work uses the `bondedloops` account. | User rule for all projects in `~/contrib`. |
 | D-15 | 2026-12-12 | The project has a self-documenting `Makefile`. | User requirement. |
+| D-16 | 2026-12-12 | The preview loads remote images by default. A setting blocks them. (Closes Q-01.) | Same result as GitHub. The user can stop the network requests. |

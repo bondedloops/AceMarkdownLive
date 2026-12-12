@@ -47,6 +47,7 @@ Open **Preferences > Package Settings > AceMarkdownLive > Settings**.
 | Setting | Default | Description |
 |---|---|---|
 | `preview_position` | `"free"` | `"free"`, `"attach_right"` or `"attach_left"`. |
+| `block_remote_images` | `false` | Set to `true` to stop the preview from loading `http` and `https` images. |
 | `helper_path` | `null` | The path of the helper. Use it only if the package does not find the helper. |
 
 ## 6. Development
