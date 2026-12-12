@@ -80,6 +80,9 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
   - The focus check activates the helper one time, then gives the focus back. Use `--skip-focus-control` to prevent this. The focus result is then `INCONCLUSIVE`.
   - If the screen is locked, the focus result is `INCONCLUSIVE`.
   - The results and the snapshots are in `build/helper-test/`.
+  - If `helper/Resources/renderer/` exists (or with `--renderer-dir DIR`), the scroll, link and image checks also run with the real renderer. Their names start with `real renderer:`.
+
+- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then change the tag in the `url` line of `packaging/homebrew/ace-markdown-live.rb` to the same version, and run `helper/scripts/test.sh`.
 
 - Show the version of an installed helper:
 
@@ -90,4 +93,6 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
 ## 7. Troubleshooting
 
 - **The package shows "helper not found".** Install the helper with Homebrew (step 1 of section 2).
+- **A click on a link to a local file shows the file in Finder, but does not open it.** This is a safety rule. The preview opens only some file types directly (for example images, PDF, text, CSV, office documents, audio and video). It shows all other files in Finder, for example HTML files, SVG files and scripts. Open the file from Finder if you trust it.
+- **The console shows "The preview page did not start".** The preview page did not load in 5 seconds. The message contains the page error. Run `brew reinstall ace-markdown-live`. If the problem stays, report the message.
 - **`brew install` fails with a compiler error.** Run `xcode-select --install`. Then run `brew install bondedloops/tap/ace-markdown-live` again.

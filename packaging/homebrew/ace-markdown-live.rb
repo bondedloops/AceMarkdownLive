@@ -10,6 +10,11 @@ class AceMarkdownLive < Formula
   depends_on macos: :tahoe
 
   def install
+    # One source of truth: the root VERSION file. build.sh writes it into Info.plist (ADR-005).
+    source_version = File.read("VERSION").strip
+    if build.stable? && source_version != version.to_s
+      odie "VERSION (#{source_version}) is not the formula version (#{version})"
+    end
     # SwiftPM cannot use its own sandbox inside the Homebrew build sandbox: build.sh passes
     # --disable-sandbox. The build needs only the Command Line Tools (no Xcode). See ADR-005.
     system "helper/scripts/build.sh", "--out", buildpath/"build"

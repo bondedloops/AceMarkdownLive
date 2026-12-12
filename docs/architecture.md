@@ -212,12 +212,12 @@ Status: Confirmed (2026-12-12).
 | `type` | Fields | Description |
 |---|---|---|
 | `ready` | `protocol: int`, `version: str`, `renderer_version: str` | The reply to `hello`. |
-| `rendered` | `rev: int`, `view_id: int`, `ms: int` | The renderer applied this `rev` to the page. `ms` is the render time. |
+| `rendered` | `rev: int`, `view_id: int`, `ms: int`, `error: true` (optional) | The renderer applied this `rev` to the page. `ms` is the render time. If the page could not render this `rev`, the field `error` is `true` (change 2026-12-12: optional field, no protocol change). |
 | `scroll` | `view_id: int`, `line: float` | The preview top line, after a user scroll in the preview (ADR-004). |
 | `open` | `path: str`, `fragment: str \| null`, `view_id: int` | The user clicked a relative link to a `.md` file (ADR-009). `path` is absolute. |
 | `closed` | (none) | The user closed the preview window. The helper hides the window. It does not stop. |
 | `log` | `level: "debug" \| "info" \| "warning"`, `message: str` | The package writes it to the console. |
-| `error` | `code: str`, `message: str`, `fatal: bool` | If `fatal` is `true`, the helper stops after this message. |
+| `error` | `code: str`, `message: str`, `fatal: bool` | If `fatal` is `true`, the helper stops after this message. Codes: `renderer_missing` (fatal), `page_load_failed` (not fatal), `page_not_ready` (not fatal, see ADR-011 "pageReady watchdog"). |
 
 - Line numbers are zero-based source line numbers, the same as markdown-it and `view.rowcol()`. A `float` value has a fractional part for a position inside a line (ADR-004).
 - The draft field `origin` is removed. The direction of the pipe gives the origin.
@@ -414,6 +414,15 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 - The build signs the bundle ad hoc (`codesign --force --sign -`). See R-03 in `docs/requirements.md`.
 - The deployment target is macOS 26 (D-18). CI builds the `arm64` bottle on macOS 26. Homebrew uses this bottle on macOS 26 and later. See R-06 in `docs/requirements.md`.
 
+#### Version: one source of truth (2026-12-12)
+
+- The file `VERSION` in the repository root is the only source of the product version. Format: one line `MAJOR.MINOR.PATCH` (for example `0.1.0`), with a line end.
+- `helper/scripts/build.sh` writes the value into `CFBundleShortVersionString` of the bundle. `helper/Info.plist` has the placeholder `0.0.0`. `--version` and `ready.version` read the bundle value. `build.sh` stops if `VERSION` is not valid.
+- The formula `install` stops if `VERSION` is not the formula version (stable builds). The formula `test` compares `--version` with the formula version. The `url` tag must be `v` + `VERSION`.
+- Request to `st-plugin` (owner of `Makefile` and `plugin/`): `make dist` must name the archive from `VERSION`. The package version (`plugin/ace_markdown_live/__init__.py`) must be the same value, or must be read from `VERSION`. Request to `renderer-bundle`: `renderer/package.json` uses the same value.
+- `test.sh` checks: `VERSION` = `Info.plist` = `--version`, the formula `url` and the install check. If `plugin/` or `renderer/` exist, it also checks that their versions are the same as `VERSION`.
+- To change the version: edit `VERSION`, then the formula `url` tag. Then run `helper/scripts/test.sh`.
+
 ### ADR-006: The built renderer bundle is in the repository
 
 - Status: Accepted (2026-12-12).
@@ -455,7 +464,7 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 - Without `--stdio`, the helper does not use the protocol. If the user opens the application in Finder, it shows: "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and select AceMarkdownLive: Toggle Preview." Then it stops.
 - `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The formula test uses it.
 - Without `--stdio`, the helper writes the message to stderr, shows it in a dialog, and stops with the exit code 2.
-- The version comes from `CFBundleShortVersionString` in `helper/Info.plist`. The bundle ID is `dev.bondedloops.acemarkdownlive.preview`.
+- The version comes from `CFBundleShortVersionString` in the bundle. `build.sh` writes it from the root file `VERSION` (ADR-005, "Version: one source of truth"). The bundle ID is `dev.bondedloops.acemarkdownlive.preview`.
 
 #### Command-line options (2026-12-12)
 
@@ -467,6 +476,7 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 | `--renderer-dir DIR` | Tests only | Load the renderer from `DIR`, not from the bundle. The tests use the stub page or the renderer of another worktree. |
 | `--frame-name NAME` | Tests only | Use another user defaults key for the free frame. Two helpers can then run at the same time. |
 | `--no-alert` | Tests only | Without `--stdio`: do not show the dialog. |
+| `--page-ready-timeout SECONDS` | Tests only | The time of the `pageReady` watchdog (ADR-011). Default: 5 seconds. |
 
 - If the renderer files are missing, the helper sends `ready` (with `renderer_version: ""`), then `error` with `code: "renderer_missing"` and `fatal: true`. Then it stops with the exit code 3.
 
@@ -552,9 +562,13 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
 - The helper decodes the percent-encoded path one time. It removes the query (`?...`). It resolves `.` and `..`.
 - A path that starts with `/` is relative to the root of the git repository that contains `base_dir` (a folder with `.git`), as on GitHub. Without a repository, it is an absolute path.
 - The Markdown file extensions are: `md`, `markdown`, `mdown`, `mkd`, `mkdn`, `mdwn`, `mdtxt`, `mdtext`.
+- A protocol-relative URL (`//host/path`) is an `https` URL (change 2026-12-12). The renderer uses the same rule for images.
 - Only `http` and `https` URLs open in the browser. The helper ignores all other schemes (for example `javascript:`, `mailto:`, custom application schemes). Reason: a document must not start other applications through a URL scheme.
 - `file:` URLs are local paths.
-- Change for "other local file": the helper opens the file with the default application only if the file cannot run code. Applications, packages, folders, executable files, scripts, installers, disk images and internet location files are shown in Finder instead. Reason: a malicious document could otherwise start a script (for example a `.command` file) with one click.
+- Change for "other local file" (allowlist, 2026-12-12): the helper opens the file with the default application only if its extension is on an allowlist (`SafeOpen` in `AceMarkdownLiveCore`). All other local files are shown in Finder. Reason: a malicious document could otherwise start a script (for example a `.command` file) or open active content (for example an `.html` file that runs JavaScript in the browser from `file://`) with one click. A blocklist cannot list all such types.
+  - Allowlist: images (`png`, `jpg`, `jpeg`, `gif`, `webp`, `heic`, `heif`, `tif`, `tiff`, `bmp`, `avif`), documents and plain data (`pdf`, `txt`, `text`, `csv`, `tsv`, `log`, `rtf`, `docx`, `xlsx`, `pptx`, `pages`, `numbers`, `key`, `odt`, `ods`, `odp`, `epub`), audio and video (`mp3`, `m4a`, `aac`, `wav`, `aif`, `aiff`, `flac`, `mp4`, `m4v`, `mov`).
+  - Not on the allowlist, for example: `html`, `htm`, `xhtml`, `svg`, `xml`, `webarchive`, macro documents (`docm`, `xlsm`), `ics`, `vcf`, scripts, applications, installers.
+  - The file must also be a regular file, not a package, and not executable. The helper applies the checks to the link name and to the final target of symbolic links.
 - If the local file does not exist, the helper sends a `log` message.
 - A relative link in an unsaved buffer (`base_dir` is `null`) is ignored.
 
@@ -624,7 +638,13 @@ Evidence: `spike/README.md` and `spike/evidence/` in the git history (commit `65
 
 #### Implementation (2026-12-12)
 
-- `ace-file:` refuses a URL with a host (`ace-file://host/...`). It serves only regular files (or symbolic links to files) with an allowed extension, up to 64 MB. It reads the file on a background queue.
+- `ace-file:` refuses a URL with a host (`ace-file://host/...`) or with a NUL character. It reads the file on a background queue with `LocalImage.read` (`AceMarkdownLiveCore`). Change (2026-12-12, review of PR #4): the checks apply to the final target of symbolic links. Before this change, a symbolic link `a.png` to a text file or to a large file was served. The steps:
+  1. The requested name must have an allowed image extension.
+  2. `realpath(3)` resolves all symbolic links and `..`. A symbolic link loop gives the refusal "symbolic link loop".
+  3. The resolved name must also have an allowed image extension.
+  4. The helper opens the resolved path with `O_NOFOLLOW | O_NONBLOCK`. `fstat` on the open file must give a regular file of not more than 64 MB. A FIFO or a device does not block the read.
+  5. The read is bounded (not more than 64 MB + 1 byte). A file that grows after `fstat` is refused.
+- The checks and the read use the same open file. A change of the path between the check and the read has no effect.
 - All scheme responses have `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 - The web view uses a non-persistent website data store. The helper keeps no cookies or caches on disk.
 - The page messages are accepted only from the main frame with the origin scheme `ace-app`.
@@ -654,7 +674,7 @@ The page defines one global object, `window.AceRenderer`. The helper calls it wi
 
 | Call | Description |
 |---|---|
-| `AceRenderer.render({rev, viewId, text, baseDir, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
+| `AceRenderer.render({rev, viewId, text, baseDir, repoRoot, line})` | Render `text`. `baseDir` is an absolute folder path or `null`. `repoRoot` is the root of the git repository that contains `baseDir` (the nearest folder with `.git`), or `null` (no repository or unsaved buffer). Change 2026-12-12. `line` is a `float` or `null` (ADR-003 `render`). The page discards a result if a newer `rev` arrived (ADR-003). |
 | `AceRenderer.scrollToLine(line)` | Scroll to the editor line (ADR-004). This scroll is programmatic. It sends no `scroll` event. |
 | `AceRenderer.version` | The renderer version (a string). |
 
@@ -667,7 +687,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 | `type` | Fields | Description |
 |---|---|---|
 | `pageReady` | `version` | The page loaded. The helper sends `render` only after this message. |
-| `rendered` | `rev`, `viewId`, `ms` | The page shows this `rev`. The helper sends `rendered` to the package. |
+| `rendered` | `rev`, `viewId`, `ms`, `error` (optional) | The page shows this `rev`. The helper sends `rendered` to the package. If `error` is `true` (the render failed), the helper sends `error: true` in `rendered` too. |
 | `scroll` | `viewId`, `line` | A user scroll in the preview (ADR-004). The helper sends `scroll` to the package. |
 | `link` | `viewId`, `href` | The user clicked a link that is not a fragment in the same document. `href` is the raw value of the attribute. |
 | `log` | `level`, `message` | The helper writes it to stderr. |
@@ -685,14 +705,24 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 - The page changes the `src` of each local image to an `ace-file:` URL: `ace-file://` followed by the absolute path, percent-encoded.
 - markdown-it encodes URLs. The page decodes the URL one time before it encodes the path. Without this step, a space becomes `%2520` (spike finding).
 - A relative path is relative to `baseDir`. If `baseDir` is `null` (unsaved buffer), the page does not show relative images.
+- A path that starts with `/` is relative to `repoRoot`, as for links (ADR-009). If `repoRoot` is `null`, it is an absolute path.
+- A protocol-relative URL (`//host/path`) is an `https` URL.
 - The helper serves only image files from `ace-file:` (ADR-010).
 
 #### Helper implementation notes (2026-12-12)
 
 - The helper calls `AceRenderer.render` only after `pageReady` from the current page load. A `pageReady` from an old page is ignored.
+
+#### pageReady watchdog (2026-12-12)
+
+- Problem: if `renderer.js` fails while it loads, the page sends no `pageReady`. The helper keeps each `render` and never calls the page. The package gets no `rendered`, and the user sees an empty window with no message.
+- The helper adds a native user script at document start. It sends each page `error` event as an `error` message. A native user script is not subject to the page CSP. Thus, the helper also gets errors that occur before the renderer registers its own listener.
+- When the helper loads the page, it starts a timer (5 seconds, `--page-ready-timeout`). If no `pageReady` arrives from this page load, the helper sends one `error` with `code: "page_not_ready"`, `fatal: false`, and a message with the last page error. The helper does not stop. A later `pageReady` operates as usual.
+- Reason for "not fatal": the package shows the message. A fatal error would stop the restart logic, but a new page load (for example after `block_remote_images` changes) can succeed.
 - The test stub page (`helper/scripts/stub-renderer/`) implements this interface. Each source line is one block of 40 px.
 - Finding for the renderer (ADR-004, "Loop and jitter prevention"): when the window is occluded (for example, a locked console), WebKit delivers scroll events at a later rendering update, sometimes much later than 200 ms. A programmatic scroll can then send a `scroll` event after the 200 ms window. The stub page ignores a scroll event at the target position of the last programmatic scroll, with no time limit. The renderer should do the same.
 - Verified on 2026-12-12 with the renderer bundle `0.1.0` from the `renderer-bundle` branch (`test.sh --renderer-dir`): handshake `renderer_version`, flowchart and sequence diagram render, 0 CSP violations, local image loads.
+- Change (2026-12-12, review of PR #4): when the renderer bundle exists (`helper/Resources/renderer/` or `--renderer-dir`), `test.sh` runs the scroll, link and image checks a second time with the real renderer. The names of these checks start with `real renderer:`. The checks measure the page (`data-source-line` elements, link texts, image `alt` texts), not the stub geometry. CI runs them when the bundle is on the branch.
 
 #### Testable core
 
@@ -739,13 +769,14 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
 - Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.
 - Build: a CI build with only the Command Line Tools (ADR-005).
+- CI (`.github/workflows/ci.yml`): the helper job (build and `test.sh`), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
 
 ### 6.1 Helper tests
 
 - The Command Line Tools have no XCTest (ADR-005). Thus, the helper has no XCTest tests. Change (2026-12-12): the folder `helper/Tests/` is not used.
 - `helper/scripts/test.sh` builds the bundle, builds `AceMarkdownLiveCoreChecks`, and runs `helper/scripts/test_helper.py`. Exit code 0 means no `FAIL`.
 - `AceMarkdownLiveCoreChecks` checks the pure logic: protocol constants, revision gate, JSON number decoding, CSP strings, `ace-file:` rules, link rules, window placement math.
-- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, `--version`, start without `--stdio`, missing renderer, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, ignored schemes, local files, executable files), the navigation guard, `ace-file:` images and refusals, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
+- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
 - Status values: `PASS`, `FAIL`, `SKIP`, `INCONCLUSIVE`, `INFO`. A check that cannot prove its result (for example the focus check with a locked console) is `INCONCLUSIVE`, never `PASS` (D-24, D-25).
 - Evidence: `build/helper-test/` (`results.json`, PNG snapshots, one log file for each helper process).
 - The run shows a preview window for some seconds. It writes test keys in the user defaults of the bundle and removes them at the end.

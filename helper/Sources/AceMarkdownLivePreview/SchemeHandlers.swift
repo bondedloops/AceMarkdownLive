@@ -48,7 +48,8 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-/// `ace-file:` serves local image files only (ADR-010). It reads the file on a background queue.
+/// `ace-file:` serves local image files only (ADR-010). It reads the file on a background queue
+/// with `LocalImage.read` (symbolic links resolved, final target checked, bounded read).
 final class FileSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Called on the main thread for each refused or failed request: (path, reason).
     var onRefused: ((String, String) -> Void)?
@@ -62,31 +63,20 @@ final class FileSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
         guard LocalImage.isAllowed(path: path) else {
-            refuse(task, path: path, reason: "not an image file", code: NSURLErrorNoPermissionsToReadFile)
+            refuse(task, path: path, reason: LocalImage.Refusal.notImage.rawValue, code: NSURLErrorNoPermissionsToReadFile)
             return
         }
         let id = ObjectIdentifier(task)
         queue.async {
-            var reason: String?
-            var data: Data?
-            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-            if attrs == nil {
-                reason = "file not found"
-            } else if (attrs?[.type] as? FileAttributeType) != .typeRegular
-                        && (attrs?[.type] as? FileAttributeType) != .typeSymbolicLink {
-                reason = "not a regular file"
-            } else if let size = attrs?[.size] as? Int, size > Self.maxBytes {
-                reason = "file is too large"
-            } else {
-                data = FileManager.default.contents(atPath: path)
-                if data == nil { reason = "cannot read file" }
-            }
+            // ADR-010: symbolic links are resolved; the checks apply to the final target; bounded read.
+            let outcome = LocalImage.read(path: path, maxBytes: Self.maxBytes)
             DispatchQueue.main.async {
                 if self.stopped.remove(id) != nil { return }
-                if let data {
-                    respond(task, url: url, data: data, headers: ["Content-Type": MIME.type(forPath: path)])
-                } else {
-                    self.refuse(task, path: path, reason: reason ?? "error", code: NSURLErrorFileDoesNotExist)
+                switch outcome {
+                case .success(let r):
+                    respond(task, url: url, data: r.data, headers: ["Content-Type": MIME.type(forPath: r.resolved)])
+                case .failure(let reason):
+                    self.refuse(task, path: path, reason: reason.rawValue, code: NSURLErrorFileDoesNotExist)
                 }
             }
         }

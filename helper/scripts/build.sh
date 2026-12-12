@@ -7,7 +7,7 @@
 #   --debug    Debug configuration. Default: release.
 #   --out DIR  Output folder. Default: <repository>/build.
 #
-# Output: DIR/AceMarkdownLive Preview.app, signed ad hoc.
+# Output: DIR/AceMarkdownLive Preview.app, signed ad hoc. The version comes from the root VERSION file.
 # The renderer bundle comes from helper/Resources/renderer/ (ADR-006). If it is missing, the script
 # builds the bundle without it and shows a warning. Such a helper sends a fatal "renderer_missing" error.
 set -euo pipefail
@@ -44,6 +44,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$EXE"
 cp "$HELPER/Info.plist" "$APP/Contents/Info.plist"
+# One source of truth for the version: the root VERSION file (ADR-005).
+VERSION="$(tr -d ' \n' < "$ROOT/VERSION")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "build.sh: VERSION is not valid: '$VERSION'" >&2; exit 1; }
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 RENDERER="$HELPER/Resources/renderer"
@@ -58,6 +62,6 @@ fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --strict "$APP"
-echo "build.sh: built $APP"
+echo "build.sh: built $APP (version $VERSION)"
 echo "build.sh: $(codesign -dv "$APP" 2>&1 | grep -E '^(Identifier|Signature|Format)=' | tr '\n' ' ')"
 echo "build.sh: archs=$(lipo -archs "$APP/Contents/MacOS/$EXE") $(vtool -show-build "$APP/Contents/MacOS/$EXE" 2>/dev/null | awk '/minos/ {print "minos=" $2}')"

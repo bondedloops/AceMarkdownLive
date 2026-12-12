@@ -15,6 +15,9 @@ struct Options {
     var noAlert = false
     /// Frame autosave name of the free window. For tests that run two helpers at the same time.
     var frameName: String?
+    /// pageReady watchdog time in seconds (ADR-011). Tests use a short time.
+    var pageReadyTimeout: Double = 5
+
 
     static func parse(_ args: [String]) -> Options {
         var o = Options()
@@ -27,6 +30,8 @@ struct Options {
             case "--no-alert": o.noAlert = true
             case "--frame-name":
                 if i + 1 < args.count { o.frameName = args[i + 1]; i += 1 }
+            case "--page-ready-timeout":
+                if i + 1 < args.count, let t = Double(args[i + 1]), t > 0 { o.pageReadyTimeout = t; i += 1 }
             case "--renderer-dir":
                 if i + 1 < args.count { o.rendererDir = args[i + 1]; i += 1 }
             default: break  // LaunchServices can add arguments. Ignore them.
