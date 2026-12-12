@@ -6,7 +6,6 @@
 BUILD       := build
 APP_NAME    := AceMarkdownLive Preview.app
 PACKAGE     := $(BUILD)/AceMarkdownLive.sublime-package
-BUNDLE_DIR  := helper/Resources/renderer
 FORMULA     := packaging/homebrew/ace-markdown-live.rb
 TAP         := local/ace-test
 FILE        ?= tests/plugin/fixtures/run.md
@@ -43,11 +42,9 @@ bundle: ## Build the renderer bundle into helper/Resources/renderer/
 	$(call need,renderer/package.json,renderer-bundle)
 	npm --prefix renderer run build
 
-bundle-check: bundle ## Fail if a new bundle build differs from the committed files
-	@changes="$$(git status --porcelain -- $(BUNDLE_DIR))"; \
-	if [ -n "$$changes" ]; then \
-		echo "bundle-check: the committed bundle is out of date:" >&2; echo "$$changes" >&2; exit 1; \
-	fi; echo "bundle-check: OK"
+bundle-check: ## Fail if the committed bundle differs from a new build (writes nothing)
+	$(call need,renderer/package.json,renderer-bundle)
+	npm --prefix renderer run build:check
 
 helper: ## Build the preview helper app (release)
 	$(call need,helper/scripts/build.sh,helper-app)
