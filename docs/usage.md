@@ -60,6 +60,33 @@ The repository has a `Makefile`. To see all targets, run:
 make
 ```
 
+### 6.1 Preview helper
+
+The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
+
+- Build `build/AceMarkdownLive Preview.app`:
+
+  ```sh
+  helper/scripts/build.sh          # add --clt to use only the Command Line Tools
+  ```
+
+- Run all automatic helper checks:
+
+  ```sh
+  helper/scripts/test.sh           # options: --clt, --no-build, --skip-focus-control, --renderer-dir DIR
+  ```
+
+  - The run shows a preview window for some seconds.
+  - The focus check activates the helper one time, then gives the focus back. Use `--skip-focus-control` to prevent this. The focus result is then `INCONCLUSIVE`.
+  - If the screen is locked, the focus result is `INCONCLUSIVE`.
+  - The results and the snapshots are in `build/helper-test/`.
+
+- Show the version of an installed helper:
+
+  ```sh
+  "/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app/Contents/MacOS/AceMarkdownLivePreview" --version
+  ```
+
 ## 7. Troubleshooting
 
 - **The package shows "helper not found".** Install the helper with Homebrew (step 1 of section 2).
