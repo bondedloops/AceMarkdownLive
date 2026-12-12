@@ -25,6 +25,8 @@ The preview must also show Mermaid diagrams.
 ### 3.1 Platform
 
 - REQ-01: The package operates on macOS only.
+- REQ-01a: The minimum macOS version is macOS 26 (Tahoe).
+- REQ-01b: The package supports Apple Silicon Macs only. It does not support Intel Macs.
 - REQ-02: The package operates on Sublime Text 4.
 
 ### 3.2 Rendering
@@ -86,6 +88,8 @@ The preview must also show Mermaid diagrams.
 - REQ-81: The user installs the preview helper with Homebrew: `brew install bondedloops/tap/ace-markdown-live`.
 - REQ-82: The Homebrew installation must not need Xcode. It must not need Apple code signing or notarization.
 - REQ-83: If the helper is not installed, the package shows a message with the installation command.
+- REQ-84: The "helper not found" message also tells the user to run `xcode-select --install` if the Homebrew installation fails. The README and `usage.md` contain the same note.
+- REQ-85: The repository becomes public only after the user approves it. Ask the user before each change of visibility.
 
 ### 3.9 Development
 
@@ -97,6 +101,8 @@ The preview must also show Mermaid diagrams.
 - Math (KaTeX or MathJax). Decision: not necessary.
 - Dark theme. Decision: postponed to a later version.
 - Windows and Linux.
+- Intel Macs.
+- macOS versions before 26.
 - A local compilation fallback inside the package.
 
 ## 5. Open questions
@@ -105,18 +111,14 @@ The `architect` sub-agent added these items on 2026-12-12. They are not answered
 
 ### 5.1 Questions
 
-- Q-02: Intel Macs. Homebrew does not build bottles for Intel macOS (Tier 3). Must v1 support Intel Macs with a source build only, or not at all? (See ADR-005, F-2.)
-- Q-03: Minimum macOS version. The proposal is macOS 15 (Sequoia), the same as Homebrew Tier 1. Is this correct?
-- Q-04: Large files. For a buffer of more than 2 MB, the proposal is to update the preview only on save or after 1 s without a change. Is this behavior and the limit correct? (See ADR-003, "Large buffers".)
-- Q-05: Minimum Sublime Text build. The proposal is build 4107, tested only on the current stable build. Is a higher minimum (for example 4213, with the Python 3.14 plugin host) better?
-- Q-06: Pre-v1 test of the bottles. Bottles and the formula download operate only with public repositories (D-13). Can the repositories become public for a release candidate before v1 is complete? If not, the first end-to-end bottle test is at v1.
-- Q-07: Users without the Command Line Tools. On Apple Silicon, Homebrew does not install them. If no bottle matches, `brew` must build from source and fails without them. Is a message in `usage.md` sufficient? (See ADR-005, F-1.)
+Q-02 to Q-07 are closed. See D-17 to D-22.
 
 ### 5.2 Risks
 
 - R-01: `http` images. App Transport Security blocks `http` loads in `WKWebView` by default. ADR-010 sets `NSAllowsArbitraryLoadsInWebContent`. A prototype must confirm that `http` images load from a page with a custom URL scheme.
 - R-02: Mermaid and the CSP. ADR-010 blocks `'unsafe-eval'`. If the Mermaid version needs `eval` or `new Function`, diagrams do not render. A prototype must confirm this. A change of the CSP needs an ADR update.
 - R-03: Ad-hoc signature of the bundle. If Homebrew changes the executable after the build (relocation), the ad-hoc bundle signature becomes invalid. The formula test must run `codesign --verify` on the installed bundle.
+- R-06: macOS 26 runners. The bottle must be built on macOS 26 (D-18). A first CI run must confirm that GitHub Actions has a hosted macOS 26 arm64 runner.
 - R-04: Command Line Tools on GitHub Actions runners. CI must build with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. A first CI run must confirm that the hosted macOS runners have the Command Line Tools.
 - R-05: Start of an AppKit bundle executable outside LaunchServices. ADR-007 starts the executable directly with pipes. A prototype must confirm that the window, `WKWebView` and "no focus on update" (REQ-35) operate in this mode.
 
@@ -140,3 +142,9 @@ The `architect` sub-agent added these items on 2026-12-12. They are not answered
 | D-14 | 2026-12-12 | All git and GitHub work uses the `bondedloops` account. | User rule for all projects in `~/contrib`. |
 | D-15 | 2026-12-12 | The project has a self-documenting `Makefile`. | User requirement. |
 | D-16 | 2026-12-12 | The preview loads remote images by default. A setting blocks them. (Closes Q-01.) | Same result as GitHub. The user can stop the network requests. |
+| D-17 | 2026-12-12 | No support for Intel Macs. No Intel bottles. No Intel discovery path. (Closes Q-02.) | User decision. Intel Macs are at end of life. |
+| D-18 | 2026-12-12 | The minimum macOS version is 26. The deployment target is macOS 26. The bottle is built on macOS 26. (Closes Q-03.) | User decision. |
+| D-19 | 2026-12-12 | For a buffer of more than 2 MB, the preview updates only on save or after 1 s without a change. (Closes Q-04.) | User decision. Accepts the ADR-003 proposal. |
+| D-20 | 2026-12-12 | The minimum Sublime Text build is 4107. Tests use the current stable build. (Closes Q-05.) | User decision. |
+| D-21 | 2026-12-12 | The repository stays private. The agent asks the user before it makes any repository public, also for a release candidate. Until then, bottles are tested with a local tap only. (Closes Q-06.) | User decision. |
+| D-22 | 2026-12-12 | For users without the Command Line Tools: a note in the README and in `usage.md`, and the "helper not found" dialog suggests `xcode-select --install`. (Closes Q-07.) | User decision. |

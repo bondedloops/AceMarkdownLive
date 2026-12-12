@@ -6,7 +6,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ## 1. Requirements
 
-- macOS.
+- macOS 26 (Tahoe) or later, on an Apple Silicon Mac. Intel Macs are not supported.
 - Sublime Text 4.
 - Homebrew.
 
@@ -23,6 +23,8 @@ This document uses ASD-STE100 Simplified Technical English.
 4. Select **AceMarkdownLive**.
 
 You do not need Xcode.
+
+> **Note:** Usually, Homebrew installs a prebuilt helper. If no prebuilt helper is available for your Mac, Homebrew compiles the helper. Compilation needs the Xcode Command Line Tools. If the installation fails with a compiler error, run `xcode-select --install`. Then do step 1 again.
 
 ## 3. Open the preview
 
@@ -61,3 +63,4 @@ make
 ## 7. Troubleshooting
 
 - **The package shows "helper not found".** Install the helper with Homebrew (step 1 of section 2).
+- **`brew install` fails with a compiler error.** Run `xcode-select --install`. Then run `brew install bondedloops/tap/ace-markdown-live` again.

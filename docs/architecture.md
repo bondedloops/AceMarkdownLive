@@ -130,7 +130,7 @@ Status: Confirmed (2026-12-12).
 
 - Minimum build: 4107 (the first Sublime Text 4 stable build).
 - Reason: all the APIs that the package uses are in build 4107: `ViewEventListener`, `view.viewport_position()`, `view.set_viewport_position()`, `view.layout_to_text()`, `view.text_to_layout()`, `view.visible_region()`, `sublime.set_timeout`, `sublime.set_clipboard`.
-- The test matrix contains only the current stable build. See Q-05 in `docs/requirements.md`.
+- The test matrix contains only the current stable build (D-20).
 
 ## 4. Architecture decision records
 
@@ -237,7 +237,7 @@ Status: Confirmed (2026-12-12).
   | 200 KB to 2 MB | 300 ms (maximum wait 1 s) |
   | More than 2 MB | The package sends `render` only when the user saves the file, or after 1 s without a change. The status bar shows "AceMarkdownLive: large file, slow updates". |
 
-- These values are constants in the package. They are not settings. See Q-04 in `docs/requirements.md`.
+- These values are constants in the package. They are not settings (D-19).
 
 #### Helper lifecycle
 
@@ -365,7 +365,7 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 #### Findings (2026-12-12)
 
 - **F-1: The Command Line Tools are not always installed with Homebrew.** On Apple Silicon, Homebrew installs bottles and casks without developer tools. "Xcode Command Line Tools are not required when installing bottles or casks on Apple Silicon." Sources: https://docs.brew.sh/Installation, https://docs.brew.sh/Support-Tiers. Thus, the claim "all Homebrew users have them" is not correct. Consequence: a user without a matching bottle must install the Command Line Tools for the source build. Mitigation: always publish an `arm64` bottle for the oldest supported macOS version. Homebrew uses a bottle for an older macOS version on a newer macOS version. The decision D-06 does not change.
-- **F-2: Intel Macs are Tier 3.** Homebrew does not build new bottles for Intel macOS. macOS Tahoe 26 is the last macOS for Intel. Homebrew stops on Intel in or after September 2027. Sources: https://docs.brew.sh/Support-Tiers, https://brew.sh/2026/09/13/homebrew-7.0.0/. Consequence: v1 publishes only `arm64` bottles. Intel users build from source. See Q-02 in `docs/requirements.md`.
+- **F-2: Intel Macs are Tier 3.** Homebrew does not build new bottles for Intel macOS. macOS Tahoe 26 is the last macOS for Intel. Homebrew stops on Intel in or after September 2027. Sources: https://docs.brew.sh/Support-Tiers, https://brew.sh/2026/09/13/homebrew-7.0.0/. Consequence: v1 publishes only `arm64` bottles. Intel Macs are not supported (D-17).
 - **F-3: Tap trust (Homebrew 6.0.0 and later).** Homebrew does not load a non-official tap that the user did not trust. `brew install user/repository/formula` with the full name trusts only that formula. Thus, the command of REQ-81 (`brew install bondedloops/tap/ace-markdown-live`) operates without an additional step. If a user runs `brew tap` and then a short name, the user must run `brew trust --formula bondedloops/tap/ace-markdown-live` first. Sources: https://docs.brew.sh/Tap-Trust, https://brew.sh/2026/06/11/homebrew-6.0.0/.
 - **F-4: Build sandbox (Homebrew 7.0.0).** The build sandbox blocks reads of the home directory. The formula must not use files in the home directory. SwiftPM in a formula must use `swift build --disable-sandbox`, because a sandbox inside the Homebrew sandbox is not possible. `make brew-test` must prove that the source build operates. Source: https://brew.sh/2026/09/13/homebrew-7.0.0/.
 
@@ -375,7 +375,7 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 - `install`: `make helper` (SwiftPM, release configuration, `--disable-sandbox`), then `prefix.install "build/AceMarkdownLive Preview.app"`. No Node.js (ADR-006).
 - `test`: run the executable with `--version`. It must print one JSON line with `version` and `protocol`.
 - The build signs the bundle ad hoc (`codesign --force --sign -`). See R-03 in `docs/requirements.md`.
-- The deployment target is macOS 15. See Q-03 in `docs/requirements.md`.
+- The deployment target is macOS 26 (D-18). CI builds the `arm64` bottle on macOS 26. Homebrew uses this bottle on macOS 26 and later. See R-06 in `docs/requirements.md`.
 
 ### ADR-006: The built renderer bundle is in the repository
 
@@ -394,7 +394,6 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 - The package examines these locations, in this sequence. It uses the first location that has an executable file:
   1. The setting `helper_path`. The value can be the `.app` bundle or the executable in it.
   2. `/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Apple Silicon).
-  3. `/usr/local/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Intel).
 - The `opt` path is a symbolic link that Homebrew keeps. It does not change when the version changes.
 - The package does not call `brew` and does not use `PATH`. A Sublime Text process that starts from the Dock does not have the shell `PATH`. A Homebrew installation in a custom prefix is Tier 3. These users use `helper_path`.
 
@@ -432,8 +431,10 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
   > AceMarkdownLive: The preview helper is not installed. Run this command in Terminal:
   >
   > `brew install bondedloops/tap/ace-markdown-live`
+  >
+  > If the installation fails with a compiler error, run `xcode-select --install` first. Then run the command again.
 
-  "Copy Command" puts the command on the clipboard.
+  "Copy Command" puts the `brew install` command on the clipboard (D-22).
 - Protocol mismatch, helper older than the package (helper `protocol` smaller):
 
   > AceMarkdownLive: The preview helper is too old (protocol H, the package needs protocol P). Run this command in Terminal:
