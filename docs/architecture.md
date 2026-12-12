@@ -815,7 +815,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 ## 6. Tests
 
 - Renderer: Markdown fixtures in `tests/fixtures/`, with expected HTML snapshots. Unit tests of the scroll mapping and of the image URLs (Node.js).
-- Renderer in WebKit: `renderer/test/webkit/` loads the committed bundle from a custom URL scheme with the ADR-010 CSP. It examines sanitization, images, Mermaid, links and scroll synchronization. The window is off screen. It writes snapshots (PNG) to `renderer/.build/`.
+- Renderer in WebKit: `renderer/test/webkit/` loads the committed bundle from a custom URL scheme with the ADR-010 CSP. It examines sanitization, images, Mermaid, links and scroll synchronization. The window is off screen. It writes snapshots (PNG) to `renderer/.build/`. The test has an `eval` probe that causes one `script-src eval` violation on purpose. Each other script violation fails the test. WebKit can report a blocked URL more than one time (macOS 26 CI runner). Thus, the test compares the set of blocked URLs, not the number of violations.
 - Fidelity: a manual check of each fixture against the GitHub rendering.
 - Package: unit tests for the message protocol and the scroll logic. They run with `python3` (3.8 or later) without Sublime Text (section 2.1).
 - Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.
