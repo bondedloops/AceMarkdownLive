@@ -1,0 +1,62 @@
+# AceMarkdownLive: Usage
+
+Status: Draft. The package is not available yet. Last update: 2026-12-12.
+
+This document uses ASD-STE100 Simplified Technical English.
+
+## 1. Requirements
+
+- macOS.
+- Sublime Text 4.
+- Homebrew.
+
+## 2. Installation
+
+1. Install the preview helper:
+
+   ```sh
+   brew install bondedloops/tap/ace-markdown-live
+   ```
+
+2. In Sublime Text, open the Command Palette.
+3. Select **Package Control: Install Package**.
+4. Select **AceMarkdownLive**.
+
+You do not need Xcode.
+
+## 3. Open the preview
+
+1. Open a Markdown file in Sublime Text.
+2. Open the Command Palette.
+3. Select **AceMarkdownLive: Toggle Preview**.
+
+The key binding is to be decided.
+
+## 4. Use the preview
+
+- Type in the editor. The preview updates. You do not have to save the file.
+- Select a different Markdown tab. The preview shows that file.
+- Scroll the editor. The preview scrolls to the same part.
+- Scroll the preview. The editor scrolls to the same part.
+- Click a link to a different `.md` file. Sublime Text opens that file.
+
+## 5. Settings
+
+Open **Preferences > Package Settings > AceMarkdownLive > Settings**.
+
+| Setting | Default | Description |
+|---|---|---|
+| `preview_position` | `"free"` | `"free"`, `"attach_right"` or `"attach_left"`. |
+| `helper_path` | `null` | The path of the helper. Use it only if the package does not find the helper. |
+
+## 6. Development
+
+The repository has a `Makefile`. To see all targets, run:
+
+```sh
+make
+```
+
+## 7. Troubleshooting
+
+- **The package shows "helper not found".** Install the helper with Homebrew (step 1 of section 2).
