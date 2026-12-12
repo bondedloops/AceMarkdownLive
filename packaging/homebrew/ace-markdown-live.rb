@@ -24,7 +24,8 @@ class AceMarkdownLive < Formula
   def caveats
     <<~EOS
       The preview helper starts from Sublime Text. Install the Sublime Text package
-      "AceMarkdownLive" with Package Control, then select "AceMarkdownLive: Toggle Preview".
+      "AceMarkdownLive" with Package Control. Then open a Markdown file and push Cmd+Option+M,
+      or select "Markdown Preview: Open in AceMarkdownLive" in the Command Palette.
     EOS
   end
 
