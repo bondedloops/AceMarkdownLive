@@ -1326,6 +1326,10 @@ def main():
     t_real_renderer(ctx)
     t_parent(ctx)
     srv.shutdown()
+    # Remove the symbolic link loop: file tools (for example the CI artifact upload) cannot walk it.
+    for name in ("loop1.png", "loop2.png"):
+        if os.path.lexists(os.path.join(ctx.fix, name)):
+            os.remove(os.path.join(ctx.fix, name))
     # Remove the test keys from the user defaults of the bundle (the user's own keys stay).
     for key in ("FreeFrame.test", "FreeFrame.test-target", "AttachedWidth.test"):
         subprocess.run(["defaults", "delete", BUNDLE_ID, key], capture_output=True)
