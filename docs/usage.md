@@ -54,6 +54,19 @@ If the preview never showed a Markdown file and the active file is not Markdown,
 - If you select a tab that is not Markdown, the preview continues to show the last Markdown file.
 - For a file of more than 2 MB (size in bytes of UTF-8), the preview updates when you save or when you stop typing for 1 second.
 
+### 4.1 What the preview shows
+
+The preview shows GitHub Flavored Markdown with the GitHub light style: tables, task lists, strikethrough, autolinks, alerts, footnotes, emoji shortcodes, front matter, highlighted code and Mermaid diagrams.
+
+Differences from GitHub:
+
+- The preview does not link `#123`, `@user` or commit IDs.
+- A path that starts with `/` starts at the root of the git repository, as on GitHub. Outside a repository, it is an absolute path on the disk.
+- An unsaved file does not show images with a relative path.
+- There is no math support.
+
+The preview removes unsafe HTML. Scripts in a document do not run.
+
 ## 5. Settings
 
 Open **Preferences > Package Settings > AceMarkdownLive > Settings**.
@@ -78,8 +91,40 @@ Useful targets:
 - `make package` makes `build/AceMarkdownLive.sublime-package`.
 - `make dev-install` links `plugin/` into the Sublime Text `Packages` folder. `make dev-uninstall` removes the link.
 
+### 6.1 Preview helper
+
+The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
+
+- Build `build/AceMarkdownLive Preview.app`:
+
+  ```sh
+  helper/scripts/build.sh          # add --clt to use only the Command Line Tools
+  ```
+
+- Run all automatic helper checks:
+
+  ```sh
+  helper/scripts/test.sh           # options: --clt, --no-build, --skip-focus-control, --renderer-dir DIR
+  ```
+
+  - The run shows a preview window for some seconds.
+  - The focus check activates the helper one time, then gives the focus back. Use `--skip-focus-control` to prevent this. The focus result is then `INCONCLUSIVE`.
+  - If the screen is locked, the focus result is `INCONCLUSIVE`.
+  - The results and the snapshots are in `build/helper-test/`.
+  - If `helper/Resources/renderer/` exists (or with `--renderer-dir DIR`), the scroll, link and image checks also run with the real renderer. Their names start with `real renderer:`.
+
+- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then change the tag in the `url` line of `packaging/homebrew/ace-markdown-live.rb` to the same version, and run `helper/scripts/test.sh`.
+
+- Show the version of an installed helper:
+
+  ```sh
+  "/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app/Contents/MacOS/AceMarkdownLivePreview" --version
+  ```
+
 ## 7. Troubleshooting
 
 - **The package shows "The preview helper is not installed".** Install the helper with Homebrew (step 1 of section 2). If the helper is in a different location, set `helper_path`.
 - **The package shows "The preview helper did not start" or "stopped 3 times".** Open the Sublime Text console (**View > Show Console**). Lines from the helper start with `AceMarkdownLive helper:`. Then select **AceMarkdownLive: Toggle Preview** again.
+- **A click on a link to a local file shows the file in Finder, but does not open it.** This is a safety rule. The preview opens only some file types directly (for example images, PDF, text, CSV, office documents, audio and video). It shows all other files in Finder, for example HTML files, SVG files and scripts. Open the file from Finder if you trust it.
+- **The console shows "The preview page did not start".** The preview page did not load in 5 seconds. The message contains the page error. Run `brew reinstall ace-markdown-live`. If the problem stays, report the message.
 - **`brew install` fails with a compiler error.** Run `xcode-select --install`. Then run `brew install bondedloops/tap/ace-markdown-live` again.

@@ -1,0 +1,18 @@
+<h1 id="unsafe-html" data-source-line="0" data-source-line-end="1">Unsafe HTML</h1>
+&lt;script>window.__pwned = true;&lt;/script>
+<img data-source-line="4" data-source-line-end="5" src="images/blue.png" onerror="window.__pwned = true" onload="window.__pwned = true">
+<p data-source-line="6" data-source-line-end="7"><a href="javascript:window.__pwned=true">javascript link</a></p>
+<p data-source-line="8" data-source-line-end="9">[markdown javascript link](javascript:alert(1))</p>
+&lt;iframe src="https://example.com">&lt;/iframe>
+<form data-source-line="12" data-source-line-end="13" action="https://example.com"><input type="text" name="q"><button>Send</button></form>
+<input data-source-line="14" data-source-line-end="15" type="checkbox">
+<div data-source-line="16" data-source-line-end="17" style="position:fixed; inset:0; background:red">styled</div>
+&lt;style>body { display: none }&lt;/style>
+<p data-source-line="20" data-source-line-end="21"><svg onload="window.__pwned = true"><circle r="5"/></svg></p>
+<p data-source-line="22" data-source-line-end="23"><object data="x.swf"></object><embed src="x.swf"></p>
+<meta data-source-line="24" data-source-line-end="25" http-equiv="refresh" content="0;url=https://example.com">
+<base data-source-line="26" data-source-line-end="27" href="https://example.com/">
+<div data-source-line="28" data-source-line-end="29" id="content">clobber attempt</div>
+<img data-source-line="30" data-source-line-end="31" name="getElementById" src="images/blue.png">
+<p data-source-line="32" data-source-line-end="33"><a id="AceRenderer">clobber</a></p>
+<p data-source-line="34" data-source-line-end="35">The paragraph after all of this is visible.</p>

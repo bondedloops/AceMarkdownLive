@@ -1,0 +1,116 @@
+# CI for AceMarkdownLive. See docs/architecture.md, section 6, and ADR-005.
+# - helper: build with the Command Line Tools only (REQ-82, R-04) on macOS 26 arm64 (R-06),
+#   then run the self-verifying helper tests (helper/scripts/test.sh).
+#   When helper/Resources/renderer/ exists, test.sh also runs the scroll, link and image checks
+#   with the shipped renderer ("real renderer: ..." checks).
+# - renderer: check that the committed renderer bundle is the same as a new build (ADR-006), and run
+#   the renderer WebKit checks (test:webkit, needs a GUI session: the macOS runners have one).
+#   The steps are skipped while renderer/package.json (or the script) does not exist.
+# - plugin: the package unit tests (python3 -m unittest discover -s tests/plugin).
+#   Skipped while tests/plugin/ does not exist.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helper:
+    name: Helper (Command Line Tools only, macOS 26 arm64)
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the environment (R-04, R-06)
+        run: |
+          sw_vers
+          uname -m
+          echo "xcode-select: $(xcode-select -p || true)"
+          ls /Library/Developer/CommandLineTools/SDKs || { echo "::error::Command Line Tools are not installed"; exit 1; }
+          xcrun --find swiftc
+          swift --version
+          ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - || true
+
+      - name: Build with the Command Line Tools only
+        run: helper/scripts/build.sh --clt
+
+      - name: Run the helper tests
+        run: helper/scripts/test.sh --clt --no-build
+
+      - name: Upload the test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: helper-test-evidence
+          # The fixtures have a symbolic link loop (ace-file check). The upload must not follow it.
+          path: |
+            build/helper-test/
+            !build/helper-test/fixtures/
+          if-no-files-found: warn
+
+  renderer:
+    name: Renderer bundle check
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the renderer
+        id: find
+        run: |
+          if [ -f renderer/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "renderer/package.json is missing: skip the renderer check."; fi
+
+      - uses: actions/setup-node@v4
+        if: steps.find.outputs.present == 'true'
+        with:
+          node-version: lts/*
+
+      - name: Install, test and check the bundle
+        if: steps.find.outputs.present == 'true'
+        run: |
+          npm --prefix renderer ci
+          npm --prefix renderer test
+          if node -e "process.exit(require('./renderer/package.json').scripts['build:check'] ? 0 : 1)"; then
+            npm --prefix renderer run build:check
+          else
+            npm --prefix renderer run build
+            git diff --exit-code -- helper/Resources/renderer/ || { echo "::error::The committed renderer bundle is not the same as a new build. Run: make bundle"; exit 1; }
+          fi
+
+      - name: Run the renderer WebKit checks
+        if: steps.find.outputs.present == 'true'
+        run: |
+          if node -e "process.exit(require('./renderer/package.json').scripts['test:webkit'] ? 0 : 1)"; then
+            npm --prefix renderer run test:webkit
+          else
+            echo "renderer/package.json has no test:webkit script: skip."
+          fi
+
+  plugin:
+    name: Package unit tests
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the package unit tests
+        run: |
+          if [ -d tests/plugin ]; then
+            python3 --version
+            python3 -m unittest discover -s tests/plugin -t tests/plugin -v
+          else
+            echo "tests/plugin/ is missing: skip the package unit tests."
+          fi
