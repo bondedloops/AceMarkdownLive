@@ -514,7 +514,10 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
   - The life of the application is not connected to Sublime Text.
   - LaunchServices can start a second instance or bring an old instance to the front.
 - An AppKit application operates correctly when its bundle executable starts directly. `Bundle.main` finds the bundle from the executable path. `LSUIElement` and the activation policy "accessory" prevent a Dock icon.
-- Without `--stdio`, the helper does not use the protocol. If the user opens the application in Finder, it shows: "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and select AceMarkdownLive: Toggle Preview." Then it stops.
+- Without `--stdio`, the helper does not use the protocol. If the user opens the application in Finder, it shows this message:
+  > AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and push ⌘⌥M, or select "Markdown Preview: Open in AceMarkdownLive" in the Command Palette.
+
+  Then it stops. Change (2026-12-12): the message names the key binding and the command caption of ADR-012.
 - `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The formula test uses it.
 - Without `--stdio`, the helper writes the message to stderr, shows it in a dialog, and stops with the exit code 2.
 - The version comes from `CFBundleShortVersionString` in the bundle. `build.sh` writes it from the root file `VERSION` (ADR-005, "Version: one source of truth"). The bundle ID is `dev.bondedloops.acemarkdownlive.preview`.
