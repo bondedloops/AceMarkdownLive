@@ -86,6 +86,27 @@ class MakefileTest(unittest.TestCase):
         listed = [line.split()[0] for line in default.stdout.splitlines() if line.startswith("  ")]
         self.assertEqual(listed, self.TARGETS)
 
+    def test_bundle_check_only_compares(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            shutil.copy(os.path.join(ROOT, "Makefile"), temp)
+            os.makedirs(os.path.join(temp, "renderer"))
+            open(os.path.join(temp, "renderer", "package.json"), "w").close()
+            calls = os.path.join(temp, "npm-calls")
+            npm = os.path.join(temp, "npm")
+            with open(npm, "w") as stream:
+                stream.write('#!/bin/sh\necho "$@" >> "%s"\n' % calls)
+            os.chmod(npm, 0o755)
+            env = dict((k, v) for k, v in os.environ.items()
+                       if not k.startswith(("MAKE", "MFLAGS", "GIT")))
+            env["PATH"] = temp + os.pathsep + env["PATH"]
+            result = subprocess.run(
+                ["make", "-C", temp, "bundle-check"], env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, universal_newlines=True)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            with open(calls) as stream:
+                self.assertEqual(stream.read().splitlines(), ["--prefix renderer run build:check"])
+
     def test_dev_install_and_uninstall_in_a_temporary_folder(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temp:

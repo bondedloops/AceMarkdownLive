@@ -395,7 +395,7 @@ Local evidence: Apple Silicon (arm64), Homebrew 7.0.21, Command Line Tools 27.2.
 - Status: Accepted (2026-12-12).
 - Context: The Homebrew build must not need Node.js.
 - Decision: Commit the built renderer files to `helper/Resources/renderer/`. Keep the source and the lockfile in `renderer/`. The target `make bundle` builds the files again.
-- Consequences: CI must make sure that the committed bundle is the same as a new build (`make bundle-check`).
+- Consequences: CI must make sure that the committed bundle is the same as a new build (`make bundle-check`). The check compares in memory and does not change the working tree (entry point `npm --prefix renderer run build:check`, owner `renderer-bundle`).
 
 ### ADR-007: The package finds and starts the helper
 
@@ -685,7 +685,7 @@ The `Makefile` has these targets. Each target has a `##` comment. `help` prints 
 | `help` | Default target. Show all targets with their `##` descriptions. |
 | `setup` | Install the development dependencies (`npm ci` in `renderer/`). |
 | `bundle` | Build the renderer bundle into `helper/Resources/renderer/`. |
-| `bundle-check` | Build the renderer bundle again and fail if it is different from the committed files. |
+| `bundle-check` | Fail if the committed renderer bundle is different from a new build (`npm --prefix renderer run build:check`). It writes no file in the working tree. |
 | `helper` | Build `build/AceMarkdownLive Preview.app` with SwiftPM (release configuration). |
 | `helper-clt` | Build the helper with `DEVELOPER_DIR=/Library/Developer/CommandLineTools` to prove that Xcode is not necessary. |
 | `package` | Make `build/AceMarkdownLive.sublime-package` from `plugin/`. |
