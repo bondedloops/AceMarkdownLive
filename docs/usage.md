@@ -29,20 +29,30 @@ You do not need Xcode.
 ## 3. Open the preview
 
 1. Open a Markdown file in Sublime Text.
-2. Open the Command Palette.
-3. Select **AceMarkdownLive: Toggle Preview**.
+2. Do one of these steps:
+   - Push ⌘⌥M.
+   - Push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**.
+   - Right-click in the file and select **Open in AceMarkdownLive**.
 
-The command shows the preview. Select the command again to hide the preview.
+The Command Palette has these commands. They show only when a Markdown file is active:
 
-The package sets no key binding. To add one, open **Preferences > Package Settings > AceMarkdownLive > Key Bindings** and add, for example:
+| Command | Action |
+|---|---|
+| **Markdown Preview: Open in AceMarkdownLive** | Show the preview. |
+| **Markdown Preview: Close AceMarkdownLive** | Hide the preview. |
+| **Markdown Preview: Toggle AceMarkdownLive** | Show or hide the preview. ⌘⌥M does the same. |
 
-```json
-[
-    { "keys": ["super+alt+m"], "command": "ace_markdown_live_toggle_preview" }
-]
+To change the key binding, open **Preferences > Package Settings > AceMarkdownLive > Key Bindings**.
+
+### 3.1 Try a development build
+
+You do not need Homebrew for this. The package finds the helper in the checkout.
+
+```sh
+make helper dev-install
 ```
 
-If the preview never showed a Markdown file and the active file is not Markdown, the command shows a status message only.
+Then open `docs/architecture.md` in Sublime Text and push ⌘⌥M. To remove the package link, run `make dev-uninstall`.
 
 ## 4. Use the preview
 

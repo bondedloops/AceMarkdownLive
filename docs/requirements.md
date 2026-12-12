@@ -93,6 +93,21 @@ The preview must also show Mermaid diagrams.
 
 ### 3.9 Development
 
+### 3.10 Commands and discovery (added 2026-12-12)
+
+- REQ-100: The package registers as a Markdown previewer in the Command Palette (⌘⇧P). Sublime Text has no formal previewer API. Thus, "registered" means: the preview commands show only when the active view is Markdown (scope `text.html.markdown`).
+- REQ-101: The Command Palette has these entries:
+  - `Markdown Preview: Open in AceMarkdownLive`
+  - `Markdown Preview: Close AceMarkdownLive`
+  - `Markdown Preview: Toggle AceMarkdownLive`
+- REQ-102: When the active view is not Markdown, these entries do not show.
+- REQ-103: The default key binding ⌘⌥M (`super+alt+m`) toggles the preview. It operates only in a Markdown view.
+- REQ-104: The context menu (right click) of a Markdown view has the entry `Open in AceMarkdownLive`. The entry does not show in other views.
+- REQ-105: The package finds the helper without user configuration. This is critical. See ADR-007.
+- REQ-106: If the package does not find the helper, the message lists each location that the package examined, and the installation command.
+
+### 3.11 Development
+
 - REQ-90: The repository has a `Makefile`. The default target is `help`.
 - REQ-91: The `help` target shows all targets. It gets each description from the `##` comment of the target.
 
@@ -104,6 +119,8 @@ The preview must also show Mermaid diagrams.
 - Intel Macs.
 - macOS versions before 26.
 - A local compilation fallback inside the package.
+- A shell command (`ace-markdown-preview`). Deferred (D-28).
+- "Open With" in Finder and the default application for `.md` files. Deferred (D-29).
 
 ## 5. Open questions
 
@@ -166,3 +183,8 @@ The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-1
 | D-24 | 2026-12-12 | The user cannot test prototypes manually. Each prototype and each test must verify itself automatically and give evidence (logs, snapshots). | User constraint. |
 | D-25 | 2026-12-12 | Merge the spike (PR #1). Defer the "no focus" check (R-05) to the automatic tests of the real helper. | User decision. The console was locked during the spike runs. |
 | D-26 | 2026-12-12 | Build the v1 components in parallel: `renderer-bundle` (sonnet), `helper-app` (opus), `st-plugin` (sonnet). Each has its own worktree, branch and PR. The interface between the helper and the renderer is ADR-011. | User decision. |
+| D-27 | 2026-12-12 | The package registers as the Markdown previewer through Command Palette entries that show only in Markdown views (REQ-100 to REQ-102). Names start with `Markdown Preview:`. | User requirement. Sublime Text has no previewer API (examined in the `Default` and `Markdown` packages of the installed Sublime Text). |
+| D-28 | 2026-12-12 | No shell command in v1. | User decision. |
+| D-29 | 2026-12-12 | No Finder "Open With" integration in v1. | User decision. The helper is in the Homebrew prefix. LaunchServices does not find it there. |
+| D-30 | 2026-12-12 | Default key binding ⌘⌥M in Markdown views. Context menu entry in Markdown views. | User decision. |
+| D-31 | 2026-12-12 | The package finds a helper in the development checkout when the package folder is a link made by `make dev-install`. | User requirement: helper discovery is critical. |
