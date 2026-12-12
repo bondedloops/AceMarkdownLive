@@ -110,9 +110,15 @@ class HelperProcess:
                 message = self._queue.get()
                 if message is None:
                     break
-                stream.write(protocol.encode(message))
+                try:
+                    data = protocol.encode(message)
+                except Exception as error:  # a bad value must not stop the writer
+                    self._log("dropped %s message: %s: %s" % (
+                        message.get("type"), type(error).__name__, error))
+                    continue
+                stream.write(data)
                 stream.flush()
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError) as error:  # ValueError: the pipe is closed
             # The reader thread reports the end of the helper.
             self._log("write to helper failed: %s" % error)
         try:
