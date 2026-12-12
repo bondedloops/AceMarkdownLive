@@ -107,6 +107,30 @@ class MakefileTest(unittest.TestCase):
             with open(calls) as stream:
                 self.assertEqual(stream.read().splitlines(), ["--prefix renderer run build:check"])
 
+    def test_dist_takes_the_version_from_the_version_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            shutil.copy(os.path.join(ROOT, "Makefile"), temp)
+            env = dict((k, v) for k, v in os.environ.items()
+                       if not k.startswith(("MAKE", "MFLAGS")))
+
+            def dry_run():
+                return subprocess.run(
+                    ["make", "-C", temp, "-n", "dist"], env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, universal_newlines=True).stdout
+
+            self.assertIn('missing \\"VERSION\\"', dry_run())
+            with open(os.path.join(temp, "VERSION"), "w") as stream:
+                stream.write("9.8.7\n")
+            self.assertIn("build/ace-markdown-live-9.8.7.tar.gz", dry_run())
+
+    @unittest.skipUnless(os.path.isfile(os.path.join(ROOT, "VERSION")),
+                         "no VERSION file yet (component helper-app)")
+    def test_package_version_is_the_version_file(self):
+        from ace_markdown_live import __version__
+        with open(os.path.join(ROOT, "VERSION")) as stream:
+            self.assertEqual(__version__, stream.read().strip())
+
     def test_dev_install_and_uninstall_in_a_temporary_folder(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temp:
