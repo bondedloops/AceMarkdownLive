@@ -133,8 +133,8 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
 
 ## 7. Troubleshooting
 
-- **The package shows "The preview helper is not installed".** Install the helper with Homebrew (step 1 of section 2). If the helper is in a different location, set `helper_path`.
-- **The package shows "The preview helper did not start" or "stopped 3 times".** Open the Sublime Text console (**View > Show Console**). Lines from the helper start with `AceMarkdownLive helper:`. Then select **AceMarkdownLive: Toggle Preview** again.
+- **The package shows "The preview helper is not installed".** The message shows each location that the package examined, and the reason. Install the helper with Homebrew (step 1 of section 2). For a development build, run `make helper`. If the helper is in a different location, set `helper_path`. Then open the preview again. A restart of Sublime Text is not necessary.
+- **The package shows "The preview helper did not start" or "stopped 3 times".** Open the Sublime Text console (**View > Show Console**). Lines from the helper start with `AceMarkdownLive helper:`. Then open the preview again (section 3).
 - **A click on a link to a local file shows the file in Finder, but does not open it.** This is a safety rule. The preview opens only some file types directly (for example images, PDF, text, CSV, office documents, audio and video). It shows all other files in Finder, for example HTML files, SVG files and scripts. Open the file from Finder if you trust it.
 - **The console shows "The preview page did not start".** The preview page did not load in 5 seconds. The message contains the page error. Run `brew reinstall ace-markdown-live`. If the problem stays, report the message.
 - **`brew install` fails with a compiler error.** Run `xcode-select --install`. Then run `brew install bondedloops/tap/ace-markdown-live` again.

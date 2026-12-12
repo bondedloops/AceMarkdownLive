@@ -61,6 +61,8 @@ def make_stubs(loop):
     sublime.status_message = sublime.statuses.append
     sublime.error_message = sublime.errors.append
     sublime.set_clipboard = sublime.clipboard.append
+    sublime.packages = None
+    sublime.packages_path = lambda: sublime.packages
     sublime.ok_cancel_dialog = lambda text, button: sublime.dialogs.append((text, button)) or True
 
     sublime_plugin = types.ModuleType("sublime_plugin")
@@ -101,8 +103,14 @@ class EntryTest(unittest.TestCase):
         self.plugin.plugin_loaded()
         self.addCleanup(self.plugin.plugin_unloaded)
         self.listener = self.plugin.AceMarkdownLiveListener()
-        self.command = self.plugin.AceMarkdownLiveTogglePreviewCommand()
+        self.command = self.new_command("Toggle")
+        self.sublime.packages = os.path.join(self.temp, "Packages")
         self.sublime.settings_object["helper_path"] = support.FAKE_HELPER
+
+    def new_command(self, name):
+        command = getattr(self.plugin, "AceMarkdownLive%sPreviewCommand" % name)()
+        command.window = self.sublime.window
+        return command
 
     @staticmethod
     def restore_modules(saved):
@@ -166,7 +174,8 @@ class EntryTest(unittest.TestCase):
         self.sublime.window.add(FakeView())
         self.sublime.settings_object["helper_path"] = "/no/such/helper"
         session = self.plugin._get_session()
-        session._find_helper = lambda path, log: None
+        session._find_helper = lambda path, packages: discovery.find_helper(path, packages, ())
+        discovery = sys.modules["AceMarkdownLive.ace_markdown_live.discovery"]
         self.command.run()
         self.loop.run_until(lambda: self.sublime.clipboard)
         self.assertEqual(self.sublime.clipboard,
@@ -174,6 +183,40 @@ class EntryTest(unittest.TestCase):
         text, button = self.sublime.dialogs[0]
         self.assertEqual(button, "Copy Command")
         self.assertIn("xcode-select --install", text)
+        self.assertIn("- helper_path setting: /no/such/helper (not found)", text)
+        self.assertIn("- development checkout: the package folder is not a link", text)
+
+    def test_commands_show_only_for_markdown(self):
+        commands = [self.new_command(name) for name in ("Open", "Close", "Toggle")]
+        loading = FakeView()
+        loading.loading = True
+        widget = FakeView()
+        widget.settings()["is_widget"] = True
+        for view in (None, FakeView(markdown=False), loading, widget):
+            self.sublime.window.active = view
+            for command in commands:
+                self.assertEqual((command.is_visible(), command.is_enabled()), (False, False))
+        self.sublime.window.add(FakeView())
+        for command in commands:
+            self.assertEqual((command.is_visible(), command.is_enabled()), (True, True))
+
+    def test_open_and_close_commands(self):
+        self.sublime.window.add(FakeView())
+        opener, closer = self.new_command("Open"), self.new_command("Close")
+        closer.run()  # the preview was never opened: no session
+        self.assertIsNone(self.plugin._session)
+        opener.run()
+        self.loop.run_until(lambda: self.received("render"))
+        opener.run()  # visible already: shows again, does not hide
+        self.loop.run_until(lambda: len(self.received("show")) == 2)
+        self.assertEqual(self.received("hide"), [])
+        self.sublime.window.add(FakeView(markdown=False))
+        self.assertEqual((closer.is_visible(), closer.is_enabled()), (False, True))
+        closer.run()
+        self.loop.run_until(lambda: self.received("hide"))
+        self.assertFalse(closer.is_enabled())
+        closer.run()
+        self.assertEqual(self.sublime.errors, [])
 
     def test_open_missing_file(self):
         self.plugin.SublimeHost().open_link("/no/such.md", None, 1)
@@ -209,7 +252,7 @@ class RealApiTest(unittest.TestCase):
             elif isinstance(node, ast.ClassDef):
                 classes[node.name] = {
                     n.name for n in node.body if isinstance(n, ast.FunctionDef)}
-        for name in ("active_window", "load_settings", "set_timeout", "status_message",
+        for name in ("active_window", "load_settings", "set_timeout", "status_message", "packages_path",
                      "error_message", "set_clipboard", "ok_cancel_dialog"):
             self.assertIn(name, functions)
         for name in ("id", "buffer_id", "file_name", "name", "is_valid", "is_loading", "window",

@@ -19,7 +19,7 @@ from ace_markdown_live.session import Session
 
 ROOT = os.path.dirname(support.PLUGIN)
 APP = os.environ.get("ACE_HELPER_APP") or os.path.join(ROOT, "build", discovery.APP_NAME)
-EXECUTABLE = discovery.find_helper(APP, default_apps=())
+EXECUTABLE = discovery.find_helper(APP, default_apps=())[0]
 
 
 def renderer_arguments():
@@ -55,7 +55,7 @@ class RealHelperTest(unittest.TestCase):
             return process
 
         session = Session(host, loop.schedule, process_class=spawn,
-                          find_helper=lambda path, log: EXECUTABLE)
+                          find_helper=lambda path, packages: (EXECUTABLE, []))
 
         def cleanup():
             session.shutdown()
