@@ -11,7 +11,8 @@ TAP         := local/ace-test
 FILE        ?= tests/plugin/fixtures/run.md
 PYTHON      ?= python3
 ST_PACKAGES ?= $(HOME)/Library/Application Support/Sublime Text/Packages
-VERSION     := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' plugin/ace_markdown_live/__init__.py)
+# The one source of the version (ADR-005). Owner: helper-app.
+VERSION     := $(shell cat VERSION 2>/dev/null)
 SOURCE_NAME := ace-markdown-live-$(VERSION)
 ARCHIVE     := $(BUILD)/$(SOURCE_NAME).tar.gz
 
@@ -108,6 +109,7 @@ lint: ## Run the linters that are installed (Python, JavaScript, Swift)
 	@if [ -d helper/Sources ] && command -v swift-format >/dev/null; then swift-format lint -r helper/Sources; else echo "lint: SKIP Swift (no helper/ or no swift-format)"; fi
 
 dist: ## Make the source archive for a local Homebrew test
+	$(call need,VERSION,helper-app)
 	$(build_dir)
 	git archive --format=tar.gz --prefix="$(SOURCE_NAME)/" -o "$(ARCHIVE)" HEAD
 	@echo "dist: $(ARCHIVE) (committed files only)"

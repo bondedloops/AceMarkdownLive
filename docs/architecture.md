@@ -705,6 +705,7 @@ The `Makefile` has these targets. Each target has a `##` comment. `help` prints 
 | `clean` | Remove `build/` and other generated files. |
 
 - A target that uses a file of a different component stops with a message if that file does not exist.
+- Version contract (2026-12-12): the root file `VERSION` (owner `helper-app`, ADR-005) is the only source of the version. `make dist` and `make brew-test` read the archive name from it. The `Makefile` has no copy. The package keeps `__version__` in `plugin/ace_markdown_live/__init__.py`, because the installed package does not contain the root file. A package test and `helper/scripts/test.sh` fail if the two values are different.
 - `lint` skips a linter that is not installed and reports the skip.
 - `brew-test` installs the formula from the local tap `local/ace-test` and removes it after the test.
 - Note: the bundle name has a space. The `Makefile` must put each path with the bundle name in quotes. A `make` target name must not contain the bundle name.
