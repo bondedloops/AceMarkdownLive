@@ -148,3 +148,5 @@ Q-02 to Q-07 are closed. See D-17 to D-22.
 | D-20 | 2026-12-12 | The minimum Sublime Text build is 4107. Tests use the current stable build. (Closes Q-05.) | User decision. |
 | D-21 | 2026-12-12 | The repository stays private. The agent asks the user before it makes any repository public, also for a release candidate. Until then, bottles are tested with a local tap only. (Closes Q-06.) | User decision. |
 | D-22 | 2026-12-12 | For users without the Command Line Tools: a note in the README and in `usage.md`, and the "helper not found" dialog suggests `xcode-select --install`. (Closes Q-07.) | User decision. |
+| D-23 | 2026-12-12 | License: MIT. | User decision. |
+| D-24 | 2026-12-12 | The user cannot test prototypes manually. Each prototype and each test must verify itself automatically and give evidence (logs, snapshots). | User constraint. |

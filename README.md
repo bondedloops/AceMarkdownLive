@@ -42,4 +42,4 @@ You do not need Xcode.
 
 ## License
 
-To be decided.
+MIT. See [LICENSE](LICENSE).
