@@ -267,7 +267,7 @@ ace_install() {
     cp "$ace_tmp/$ace_pkg" "$ace_pkg_dir/.$ace_pkg.new"
     mv -f "$ace_pkg_dir/.$ace_pkg.new" "$ace_pkg_dir/$ace_pkg"
     ace_say "- Package: $ace_rel in $(ace_short "$ace_pkg_dir/$ace_pkg")"
-    ace_say "Done. Restart Sublime Text. Then open a Markdown file and push Command-Option-M."
+    ace_say "Done. Restart Sublime Text. Then open a Markdown file and push Command-K, then M."
   else
     ace_say "Done. The package starts the new helper when it opens the preview the next time."
   fi

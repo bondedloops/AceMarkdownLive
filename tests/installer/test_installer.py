@@ -198,6 +198,9 @@ class InstallerTest(unittest.TestCase):
         self.assert_ok(r)
         self.assert_installed(VERSION)
         self.assertIn("Installed %s" % VERSION, r.out)
+        # D-40: the key binding is the chord Command-K, then M.
+        self.assertIn("Done. Restart Sublime Text. Then open a Markdown file and push Command-K, then M.\n", r.out)
+        self.assertNotIn("Option", r.out)
         # Only the two locations of REQ-87 (and their parent folders) are new. No temporary files stay.
         entries = snapshot(self.home)
         outside = [p for p in entries if not (p.startswith(HELPER_REL) or p == PKG_REL)
@@ -258,6 +261,7 @@ class InstallerTest(unittest.TestCase):
         self.assert_ok(r)
         self.assert_installed(VERSION, package=False)
         self.assertIn("helper installer", r.out)
+        self.assertIn("Done. The package starts the new helper", r.out)
 
     # --- Checksums: a wrong file changes nothing (REQ-84) ---
 
