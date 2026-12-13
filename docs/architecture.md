@@ -112,11 +112,18 @@ Status: Confirmed (2026-12-12).
 │   ├── scripts/test.sh            # Build and run all helper checks (ADR-011 entry point).
 │   ├── scripts/test_helper.py     # The self-verifying test driver that test.sh runs.
 │   ├── scripts/stub-renderer/     # Small page with the ADR-011 interface. Tests only.
+│   ├── Sources/AceMarkdownLiveIconRender/  # Renders AppIcon.svg into an iconset. build.sh runs it. Not installed.
+│   ├── Resources/AppIcon.svg      # Application icon. A copy of docs/assets/icon.svg (D-34).
 │   └── Resources/renderer/        # Built renderer bundle (committed, ADR-006).
 ├── renderer/                      # Renderer source (JavaScript, package.json, package-lock.json).
 ├── packaging/
-│   └── homebrew/ace-markdown-live.rb        # Formula source. The release workflow copies it to the tap.
+│   └── homebrew/
+│       ├── ace-markdown-live.rb   # Formula source. url and sha256 are placeholders until a release.
+│       ├── release-formula.sh     # Writes the release url and sha256 into the formula (release workflow).
+│       ├── prepare-tap.sh         # Copies the tap files and the release formula into a tap checkout.
+│       └── tap/                   # Files of the tap repository bondedloops/homebrew-tap (README, workflows).
 ├── .github/workflows/ci.yml       # CI: helper build with the Command Line Tools, helper tests, renderer bundle check.
+├── .github/workflows/release.yml  # Release files on a v* tag (draft release). Dry run on pull requests. docs/release.md.
 ├── tests/
 │   ├── fixtures/                  # Markdown fixtures and expected HTML snapshots.
 │   └── plugin/                    # Package tests, fake helper and the `make run` driver.
@@ -456,11 +463,32 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 
 #### Formula and bundle details
 
-- The formula source is `packaging/homebrew/ace-markdown-live.rb`. The release workflow copies it to the tap.
+- The formula source is `packaging/homebrew/ace-markdown-live.rb`. At release time, `packaging/homebrew/release-formula.sh` writes the release `url` and `sha256` into a copy. The release workflow attaches this copy to the release. A person copies it into the tap (`docs/release.md`).
 - `install`: `helper/scripts/build.sh --out buildpath/build` (SwiftPM, release configuration, `--disable-sandbox`), then `prefix.install "build/AceMarkdownLive Preview.app"`. No Node.js (ADR-006). Change (2026-12-12): the formula calls `build.sh` directly, not `make helper`. Reason: the formula then does not depend on the `Makefile`. The `Makefile` target `helper` calls the same script.
 - `test`: run the executable with `--version`. It must print one JSON line with `version` and `protocol`. For a stable build, `version` must be the formula version. Then `codesign --verify --strict` on the bundle (R-03). The bundle name has a space: the test puts the executable path in quotes.
 - `depends_on arch: :arm64` and `depends_on macos: :tahoe` (D-17, D-18).
 - The `url` and `sha256` lines are placeholders until the first release tag. `make brew-test` replaces them with a local archive.
+- `url` is the release asset `ace-markdown-live-VERSION.tar.gz` (`.../releases/download/vVERSION/ace-markdown-live-VERSION.tar.gz`). Change (2026-12-12): before, `url` was the tag archive of GitHub (`.../archive/refs/tags/vVERSION.tar.gz`). Reason: GitHub makes the tag archive on request and does not promise the same bytes for all time. A changed archive breaks the `sha256` of the formula. The release workflow makes the asset one time on the CI runner (`make dist`, `git archive`) and keeps it.
+- `install` also puts the license texts into `share/doc/ace-markdown-live` (`doc.install`, D-36): `LICENSE`, `helper/Resources/renderer/LICENSES.txt` and `THIRD_PARTY_NOTICES.md`. `THIRD_PARTY_NOTICES.md` is optional until the renderer component adds it. The formula `test` makes sure that `LICENSE`, `LICENSES.txt` and `AppIcon.icns` exist.
+
+#### Application icon (2026-12-12, D-34)
+
+- Source: `helper/Resources/AppIcon.svg`. It is a copy of `docs/assets/icon.svg`. `test.sh` makes sure that the two files are the same.
+- `build.sh` builds the tool `AceMarkdownLiveIconRender` (SwiftPM, AppKit). The tool reads the SVG with `NSImage` and writes the 10 PNG files of an iconset (16, 32, 128, 256 and 512 points, each at 1x and 2x, from 16 to 1024 pixels). It draws into an `NSBitmapImageRep` (sRGB). It needs no window server connection. Then `iconutil -c icns` makes `Contents/Resources/AppIcon.icns`. `Info.plist` has `CFBundleIconFile` = `AppIcon`.
+- Only tools of macOS and of the Command Line Tools are used. No asset catalog (`actool` is not in the Command Line Tools, finding (c)).
+- The output is the same for the same input. Two runs gave the same PNG files and the same `.icns` file, byte for byte.
+- `test.sh` checks: `CFBundleIconFile`, the `.icns` file, the 10 image sizes (`iconutil -c iconset`), and 4 pixels of the 1024-pixel image (transparent corner, dark editor half, light preview half, blue sync circle).
+
+#### Tap repository and release workflow (2026-12-12, D-33)
+
+- `packaging/homebrew/tap/` has the files of the tap repository `bondedloops/homebrew-tap`: `README.md`, `.github/workflows/tests.yml`, `.github/workflows/publish.yml`, `.github/workflows/verify-install.yml` and `.github/dependabot.yml`. The workflows come from the templates of `brew tap-new` (Homebrew 7.0.21). Changes to the templates: `tests.yml` uses only `macos-26` (no Linux job, D-17, D-18). No `autobump.yml`: the release runbook changes the formula.
+- `tests.yml`: on a pull request, `brew test-bot` builds and tests the bottle. `publish.yml`: `brew pr-pull` uploads the bottle to a GitHub release of the tap, writes the `bottle do` block and pushes to `main`. A person starts it from the Actions tab with the pull request number and the head commit SHA (`--head-sha`). Source: https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap. `verify-install.yml` (added for D-24, not from a template): on a new `macos-26` runner, it installs the published formula as a user does. It fails if Homebrew does not pour a bottle, if `brew test` fails, if the signature does not verify, if the bundle has the quarantine attribute, or if the icon is missing.
+- `packaging/homebrew/prepare-tap.sh TAP_CHECKOUT FORMULA` copies these files and the release formula into a tap checkout. It does not commit. It refuses a formula with the placeholder `sha256`.
+- `.github/workflows/release.yml` in this repository:
+  - On a tag `vMAJOR.MINOR.PATCH`: it stops if the tag is not `v` + `VERSION`. It makes `AceMarkdownLive.sublime-package` (`make package`), the source archive (`make dist`), the release formula (`release-formula.sh`) and `SHA256SUMS`. It installs the release formula from a local tap with the new archive (`--build-from-source`), then runs `brew test` and `brew audit --strict`. Then it makes a draft GitHub release with these files. The release notes come from the `CHANGELOG.md` section of the version.
+  - On a pull request that changes release files, and from the Actions tab: the same build and checks (dry run). The files are a workflow artifact. It makes no release.
+  - All release files are built on the CI runner (D-35).
+- The runbook is `docs/release.md`.
 - The build signs the bundle ad hoc (`codesign --force --sign -`). See R-03 in `docs/requirements.md`.
 - The deployment target is macOS 26 (D-18). CI builds the `arm64` bottle on macOS 26. Homebrew uses this bottle on macOS 26 and later. See R-06 in `docs/requirements.md`.
 
@@ -882,13 +910,15 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.
 - Build: a CI build with only the Command Line Tools (ADR-005).
 - CI (`.github/workflows/ci.yml`): the helper job (build and `test.sh`), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
+- Release (`.github/workflows/release.yml`): a dry run on each pull request that changes release files. It installs the formula from the new source archive and runs `brew test` and `brew audit --strict` (ADR-005, "Tap repository and release workflow").
+- Workflow lint: `actionlint .github/workflows/*.yml packaging/homebrew/tap/.github/workflows/*.yml` (no findings).
 
 ### 6.1 Helper tests
 
 - The Command Line Tools have no XCTest (ADR-005). Thus, the helper has no XCTest tests. Change (2026-12-12): the folder `helper/Tests/` is not used.
 - `helper/scripts/test.sh` builds the bundle, builds `AceMarkdownLiveCoreChecks`, and runs `helper/scripts/test_helper.py`. Exit code 0 means no `FAIL`.
 - `AceMarkdownLiveCoreChecks` checks the pure logic: protocol constants, revision gate, JSON number decoding, CSP strings, `ace-file:` rules, link rules, window placement math.
-- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
+- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, the application icon (D-34), the release scripts and the tap files (`release-formula.sh`, `prepare-tap.sh`, the license install in `share/doc`), `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
 - Status values: `PASS`, `FAIL`, `SKIP`, `INCONCLUSIVE`, `INFO`. A check that cannot prove its result (for example the focus check with a locked console) is `INCONCLUSIVE`, never `PASS` (D-24, D-25).
 - Evidence: `build/helper-test/` (`results.json`, PNG snapshots, one log file for each helper process).
 - The run shows a preview window for some seconds. It writes test keys in the user defaults of the bundle and removes them at the end.

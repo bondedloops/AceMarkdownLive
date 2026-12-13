@@ -1,7 +1,9 @@
 class AceMarkdownLive < Formula
   desc "Live Markdown preview window for the AceMarkdownLive Sublime Text package"
   homepage "https://github.com/bondedloops/AceMarkdownLive"
-  url "https://github.com/bondedloops/AceMarkdownLive/archive/refs/tags/v0.1.0.tar.gz"
+  # The release workflow (.github/workflows/release.yml) builds this archive and attaches it to the release.
+  # packaging/homebrew/release-formula.sh writes the url and sha256 lines at release time (docs/release.md).
+  url "https://github.com/bondedloops/AceMarkdownLive/releases/download/v0.1.0/ace-markdown-live-0.1.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "MIT"
   head "https://github.com/bondedloops/AceMarkdownLive.git", branch: "main"
@@ -19,6 +21,10 @@ class AceMarkdownLive < Formula
     # --disable-sandbox. The build needs only the Command Line Tools (no Xcode). See ADR-005.
     system "helper/scripts/build.sh", "--out", buildpath/"build"
     prefix.install "build/AceMarkdownLive Preview.app"
+    # License texts (D-36) in share/doc/ace-markdown-live. THIRD_PARTY_NOTICES.md comes from the renderer
+    # component. It is optional until it is in the repository.
+    doc.install "LICENSE", "helper/Resources/renderer/LICENSES.txt"
+    doc.install "THIRD_PARTY_NOTICES.md" if File.exist?("THIRD_PARTY_NOTICES.md")
   end
 
   def caveats
@@ -36,6 +42,11 @@ class AceMarkdownLive < Formula
     info = JSON.parse(output)
     assert_equal 1, info["protocol"]
     assert_equal version.to_s, info["version"] if build.stable?
+    # D-36: the license texts are installed.
+    assert_path_exists doc/"LICENSE"
+    assert_path_exists doc/"LICENSES.txt"
+    # D-34: the bundle has the application icon.
+    assert_path_exists app/"Contents/Resources/AppIcon.icns"
     # R-03: the ad-hoc signature of the bundle must stay valid after the installation.
     system "codesign", "--verify", "--strict", app
   end

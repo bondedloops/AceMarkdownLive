@@ -13,6 +13,8 @@ let package = Package(
         .executable(name: "AceMarkdownLivePreview", targets: ["AceMarkdownLivePreview"]),
         // Self-checks of the pure logic (no XCTest). helper/scripts/test.sh runs it. Not installed.
         .executable(name: "AceMarkdownLiveCoreChecks", targets: ["AceMarkdownLiveCoreChecks"]),
+        // Renders helper/Resources/AppIcon.svg into an iconset. helper/scripts/build.sh runs it. Not installed.
+        .executable(name: "AceMarkdownLiveIconRender", targets: ["AceMarkdownLiveIconRender"]),
     ],
     targets: [
         // Pure logic without AppKit or WebKit: protocol constants, CSP, links, window placement, revisions.
@@ -27,6 +29,11 @@ let package = Package(
             name: "AceMarkdownLiveCoreChecks",
             dependencies: ["AceMarkdownLiveCore"],
             swiftSettings: v5
+        ),
+        .executableTarget(
+            name: "AceMarkdownLiveIconRender",
+            swiftSettings: v5,
+            linkerSettings: [.linkedFramework("AppKit")]
         ),
     ]
 )
