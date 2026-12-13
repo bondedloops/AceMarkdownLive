@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/assets/icon-256.png" width="128" height="128" alt="AceMarkdownLive icon"></p>
-
 # AceMarkdownLive
+
+<p><img width="3414" height="1964" alt="Screenshot" src="https://github.com/user-attachments/assets/05b33609-a26e-4d9a-968c-1fea72347502" /></p>
 
 Possibly the only Live, Github-Flavored Markdown preview plugin for [Sublime Text](https://www.sublimetext.com) that 
 renders complex .md files in a stunningly beautiful way. It even supports [Mermaid](https://mermaid.js.org) 
