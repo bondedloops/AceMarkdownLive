@@ -130,6 +130,14 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
   2. Write the same value into `plugin/ace_markdown_live/__init__.py` (`__version__`) and into `renderer/package.json` and the two root `version` fields of `renderer/package-lock.json`. Then run `make bundle`. Only the version strings in `helper/Resources/renderer/` change.
   3. Run `helper/scripts/test.sh`. The check "version: other components agree with VERSION" fails if a value is different.
 
+- Run the renderer checks in `WKWebView`:
+
+  ```sh
+  npm --prefix renderer run test:webkit
+  ```
+
+  The window is invisible and the process does not take the focus. You can continue your work during the run. CI also runs the checks with an opaque window.
+
 - Test the installer (`install.sh`, `install-helper.sh`) after a build. The tests use a temporary HOME and a fake local release. They do not change your installation:
 
   ```sh
