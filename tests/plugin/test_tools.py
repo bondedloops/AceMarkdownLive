@@ -69,7 +69,7 @@ class ZippedPackageTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("make") and shutil.which("zip"), "no make or zip")
 class PackageContentTest(unittest.TestCase):
-    def test_messages_included_and_no_machine_paths(self):
+    def test_no_machine_paths(self):
         import tempfile
         import zipfile
         with tempfile.TemporaryDirectory() as temp:
@@ -91,8 +91,7 @@ class PackageContentTest(unittest.TestCase):
                     self.assertFalse(name.startswith("/") or ".." in name, name)
                     self.assertNotIn("__pycache__", name)
                     self.assertEqual(archive.getinfo(name).extra, b"", name)  # no user ids
-        for name in ("messages.json", "messages/install.txt"):
-            self.assertIn(name, names)
+        self.assertIn("AceMarkdownLive.py", names)
 
 
 @unittest.skipUnless(shutil.which("make"), "no make")

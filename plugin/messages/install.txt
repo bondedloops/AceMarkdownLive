@@ -1,7 +1,0 @@
-AceMarkdownLive
-
-1. Install the preview helper. Run this command in Terminal:
-
-   brew install bondedloops/tap/ace-markdown-live
-
-2. Open a Markdown file and push ⌘⌥M.

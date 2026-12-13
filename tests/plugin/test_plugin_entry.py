@@ -179,10 +179,13 @@ class EntryTest(unittest.TestCase):
         self.command.run()
         self.loop.run_until(lambda: self.sublime.clipboard)
         self.assertEqual(self.sublime.clipboard,
-                         ["brew install bondedloops/tap/ace-markdown-live"])
+                         ["curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/"
+                          "main/install-helper.sh | bash"])
         text, button = self.sublime.dialogs[0]
         self.assertEqual(button, "Copy Command")
-        self.assertIn("xcode-select --install", text)
+        self.assertIn(self.sublime.clipboard[0] + "\n", text)
+        for gone in ("brew", "xcode-select"):
+            self.assertNotIn(gone, text)
         self.assertIn("- helper_path setting: /no/such/helper (not found)", text)
         self.assertIn("- development checkout: the package folder is not a link", text)
 

@@ -10,8 +10,8 @@ All ADRs have the status "Accepted". The open questions and risks are in `docs/r
 
 AceMarkdownLive has three components:
 
-1. **Sublime Text package** (`AceMarkdownLive`). Python. Installed with Package Control.
-2. **Preview helper** (`AceMarkdownLive Preview.app`). Swift, AppKit and WebKit. Installed with Homebrew.
+1. **Sublime Text package** (`AceMarkdownLive`). Python. Installed by the installer (ADR-013).
+2. **Preview helper** (`AceMarkdownLive Preview.app`). Swift, AppKit and WebKit. Installed by the installer (ADR-013).
 3. **Renderer bundle**. JavaScript and CSS. It operates inside the WebKit view of the helper.
 
 ```mermaid
@@ -155,31 +155,12 @@ Status: Confirmed (2026-12-12).
 
 - The spike prototype (`spike/`, PR #1) is removed. `helper/scripts/test.sh` has all its checks (2026-12-12). The spike results stay in ADR-007, ADR-010 and in `docs/requirements.md`, section 5.2. The two `INFO` experiments of the spike are not repeated (see ADR-010, "Implementation"). The spike code is in the git history (commit `65baa0d`).
 
-### 3.1 Package Control packaging
+### 3.1 Package file
 
-- Package Control installs the root of the downloaded archive as the package root. Our package root is `plugin/`, not the repository root.
-- `.gitattributes` with `export-ignore` cannot solve this. It can remove paths from the archive, but it cannot make a subfolder the archive root.
-- Decision: use a GitHub release asset.
-  - `make package` makes `build/AceMarkdownLive.sublime-package`. This is a zip file of the content of `plugin/`.
-  - The release workflow attaches this file to the GitHub release of each semantic version tag.
-  - The entry in the Package Control channel uses the key `asset`:
-
-    ```json
-    {
-      "name": "AceMarkdownLive",
-      "details": "https://github.com/bondedloops/AceMarkdownLive",
-      "releases": [
-        {
-          "asset": "AceMarkdownLive.sublime-package",
-          "sublime_text": ">=4107",
-          "platforms": ["osx"]
-        }
-      ]
-    }
-    ```
-
-  - Source: Package Control `example-repository.json` ("Packages can be deployed as pre-compiled zip archives or sublime-package files via BitBucket/GitHub/GitLab releases, by specifying "asset" key"), https://github.com/wbond/package_control/blob/master/example-repository.json. Tags must be semantic versions: https://packagecontrol.io/docs/submitting_a_package.
-- Note (2026-12-12): the check of the default channel does not accept `asset` at this time. See `docs/release.md`, "Package Control".
+- Our package root is `plugin/`, not the repository root.
+- `make package` makes `build/AceMarkdownLive.sublime-package`. This is a zip file of the content of `plugin/`.
+- The release has this file. The installer puts it into `Installed Packages` (ADR-013).
+- Change (2026-12-12, D-37): Package Control is not used. The install message files and the channel entry are removed.
 - The package must operate when it is a zipped `.sublime-package` file. Thus, the plugin must not read its own files with `open()`. It uses `sublime.load_resource` if it must read a package file.
 
 ### 3.2 Python version of the plugin host
@@ -605,9 +586,9 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
 
 #### Upgrade while the helper runs
 
-- `brew upgrade` can remove the old version folder while the old helper runs. The process continues, but it cannot read files from the removed bundle.
+- The installer can replace the bundle while the old helper runs (ADR-013). The process continues, but it cannot read files from the removed bundle.
 - Thus, the helper reads all renderer files into memory when it starts. The scheme handler serves the renderer from memory.
-- The next helper start uses the new version through the `opt` path.
+- The next helper start uses the new version at the same path.
 
 #### Messages
 
@@ -615,22 +596,22 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
 
   > AceMarkdownLive: The preview helper is not installed. Run this command in Terminal:
   >
-  > `brew install bondedloops/tap/ace-markdown-live`
+  > `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install-helper.sh | bash`
   >
   > Examined locations: (one line for each location of the discovery list, with the reason, for example "not set", "not found", "not executable") (REQ-106).
-  >
-  > If the installation fails with a compiler error, run `xcode-select --install` first. Then run the command again.
 
-  "Copy Command" puts the `brew install` command on the clipboard (D-22).
+  "Copy Command" puts the `curl` command on the clipboard (D-22).
 - Protocol mismatch, helper older than the package (helper `protocol` smaller):
 
-  > AceMarkdownLive: The preview helper is too old (protocol H, the package needs protocol P). Run this command in Terminal:
+  > AceMarkdownLive: The preview helper is too old (protocol H, the package needs protocol P). Run the install command again in Terminal:
   >
-  > `brew upgrade ace-markdown-live`
+  > `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash`
 
 - Protocol mismatch, helper newer than the package (helper `protocol` larger):
 
-  > AceMarkdownLive: The package is too old for the preview helper (protocol H, the package needs protocol P). Open the Command Palette and select "Package Control: Upgrade Package".
+  > AceMarkdownLive: The package is too old for the preview helper (protocol H, the package needs protocol P). Run the install command again in Terminal:
+  >
+  > `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash`
 
 - The package shows a mismatch message one time for each Sublime Text session. It stops the helper. The next command that shows the preview does the discovery and the handshake again.
 
