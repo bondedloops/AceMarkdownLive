@@ -116,7 +116,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             // The invisible window is not on a screen. Without this, WebKit can stop rendering updates for
             // an occluded window. Private WebKit property: set it only if it exists (tests only).
             let setter = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-            if webView.responds(to: setter) { webView.setValue(false, forKey: "_windowOcclusionDetectionEnabled") }
+            if webView.responds(to: setter) {
+                // Direct call of the setter. KVC with the key "_windowOcclusionDetectionEnabled" looks for
+                // "set_windowOcclusionDetectionEnabled:" and raises an exception (found on CI).
+                typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
+                unsafeBitCast(webView.method(for: setter), to: SetBool.self)(webView, setter, false)
+            }
         }
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -331,7 +336,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     /// `page_not_ready` and the last page error. It does not stop: a later `pageReady` still operates.
     /// If the page load has not ended when the time ends, the helper waits for the end of the load
     /// (`didFinish` or `didFail`), so that the report has the page errors of the load. A load that does
-    /// not end gets the report after one more `pageReadyTimeout`.
+    /// not end gets the report after `pageLoadGrace` more seconds.
+    /// The longest wait for the end of the page load after the watchdog time (seconds). It does not
+    /// depend on `pageReadyTimeout`: a short test time must not also cut the wait for the load.
+    static let pageLoadGrace: TimeInterval = 5
+
     func startPageWatchdog() {
         pageWatchdog?.invalidate()
         let nav = pageNavigation
@@ -343,7 +352,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             }
             self.pageWatchdogDue = true
             Output.diag("page watchdog: time ended; waiting for the end of the page load")
-            self.pageWatchdog = Timer.scheduledTimer(withTimeInterval: self.options.pageReadyTimeout,
+            self.pageWatchdog = Timer.scheduledTimer(withTimeInterval: Self.pageLoadGrace,
                                                      repeats: false) { [weak self] _ in
                 guard let self, self.pageNavigation === nav else { return }
                 self.reportPageNotReady()
