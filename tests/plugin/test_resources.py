@@ -33,9 +33,16 @@ class ResourceTest(unittest.TestCase):
 
     def test_key_binding_only_in_markdown(self):
         self.assertEqual(load("Default (OSX).sublime-keymap"), [{
-            "keys": ["super+alt+m"], "command": PREFIX + "toggle_preview",
+            "keys": ["super+k", "m"], "command": PREFIX + "toggle_preview",
             "context": [{"key": "selector", "operator": "equal",
                          "operand": "text.html.markdown"}]}])
+
+    def test_key_binding_is_free(self):
+        keys = [b["keys"] for b in load("Default (OSX).sublime-keymap")]
+        # The LSP package binds super+alt+m. Sublime Text binds
+        # super+k, super+m to set_mark.
+        self.assertNotIn(["super+alt+m"], keys)
+        self.assertNotIn(["super+k", "super+m"], keys)
 
     def test_one_keymap(self):
         keymaps = [n for n in os.listdir(support.PLUGIN) if n.endswith(".sublime-keymap")]
