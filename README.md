@@ -2,13 +2,17 @@
 
 # AceMarkdownLive
 
-Live Markdown preview for Sublime Text. The preview looks like GitHub and shows Mermaid diagrams.
+Possibly the only Live, Github-Flavored Markdown preview plugin for [Sublime Text](https://www.sublimetext.com) that 
+renders complex .md files in a stunningly beautiful way. It even supports [Mermaid](https://mermaid.js.org) 
+diagrams out of the box. The preview intentionally looks the way your markdown will look 
+on GitHub, which is where they usually end-up anyway. You never need to wonder.
 
 Status: pre-release (0.1.0).
 
 ## Features
 
-- GitHub CSS and GitHub Flavored Markdown: tables, task lists, alerts, footnotes, front matter, emoji, syntax highlighting.
+- GitHub CSS and GitHub Flavored Markdown: tables, task lists, alerts, footnotes, front 
+  matter, emoji, syntax highlighting.
 - Mermaid diagrams.
 - Live update while you type. You do not have to save the file.
 - Two-way scroll synchronization between the editor and the preview.
