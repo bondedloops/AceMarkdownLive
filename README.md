@@ -15,7 +15,7 @@ Version 0.1.0.
 curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash
 ```
 
-Then restart Sublime Text, open a Markdown file and push ⌘⌥M.
+Then restart Sublime Text, open a Markdown file and push ⌘K, then M.
 
 You do not need Homebrew, Package Control, Xcode or an administrator password. Requirements: macOS 26 or later on an Apple Silicon Mac, and Sublime Text 4.
 
@@ -37,7 +37,7 @@ You do not need Homebrew, Package Control, Xcode or an administrator password. R
 
 ## Use
 
-Open a Markdown file and push ⌘⌥M. Or push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**. Or right-click in the file and select **Open in AceMarkdownLive**.
+Open a Markdown file and push ⌘K, then M. Or push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**. Or right-click in the file and select **Open in AceMarkdownLive**.
 
 ## Update or remove
 

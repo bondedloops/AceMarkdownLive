@@ -101,7 +101,7 @@ The workflow `Release` (`.github/workflows/release.yml`) makes these files on a 
    ```
 
    Expected: `{"protocol":1,"version":"0.1.0"}`.
-4. Restart Sublime Text, open a Markdown file and push ⌘⌥M. The preview window opens without a Gatekeeper warning.
+4. Restart Sublime Text, open a Markdown file and push ⌘K, then M. The preview window opens without a Gatekeeper warning.
 5. Optional: run the command again. Expected: `Updated 0.1.0`. Then run it with `-s -- --uninstall` after `bash`. Expected: the two files are removed.
 
 The automatic checks of step 4.3 (`verify-install.sh`) and `tests/installer/` do the same checks with a temporary HOME. Step 7 adds the real download from GitHub and the real Sublime Text.

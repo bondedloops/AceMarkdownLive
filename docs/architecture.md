@@ -550,7 +550,7 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
   - LaunchServices can start a second instance or bring an old instance to the front.
 - An AppKit application operates correctly when its bundle executable starts directly. `Bundle.main` finds the bundle from the executable path. `LSUIElement` and the activation policy "accessory" prevent a Dock icon.
 - Without `--stdio`, the helper does not use the protocol. If the user opens the application in Finder, it shows this message:
-  > AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and push ⌘⌥M, or select "Markdown Preview: Open in AceMarkdownLive" in the Command Palette.
+  > AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and push ⌘K, then M, or select "Markdown Preview: Open in AceMarkdownLive" in the Command Palette.
 
   Then it stops. Change (2026-12-12): the message names the key binding and the command caption of ADR-012.
 - `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The installer uses it to examine the installed helper (ADR-013).
@@ -875,7 +875,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - All session state changes occur on the UI thread. The reader threads give each message to the UI thread with `sublime.set_timeout`. Only the writer queue uses a lock.
 - The large-buffer limits of ADR-003 are in bytes of UTF-8. 1 KB is 1024. The package measures the bytes when the shown view changes and at each `render`. Between these, it multiplies `view.size()` by the last bytes for each character. Reason: to encode the buffer on each key press is too slow.
 - The package shows a mismatch dialog one time. After that, the next failure shows only a status message.
-- Key bindings: see ADR-012. Change (2026-12-12, D-30): the package now sets ⌘⌥M. The binding operates only in a Markdown view.
+- Key bindings: see ADR-012. Change (2026-12-12, D-30, D-40): the package sets ⌘K, M (before: ⌘⌥M). The binding operates only in a Markdown view.
 
 ### ADR-012: Commands, Command Palette, key binding and context menu
 
@@ -885,7 +885,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
   - Window commands: `ace_markdown_live_open_preview`, `ace_markdown_live_close_preview`, `ace_markdown_live_toggle_preview` (kept).
   - Each command has `is_visible()` and `is_enabled()`. They return `true` only if the active view matches the scope `text.html.markdown`. The close command is also enabled when the preview is visible.
   - `AceMarkdownLive.sublime-commands` has the three captions of REQ-101.
-  - `Default (OSX).sublime-keymap`: `super+alt+m` runs the toggle command with the context `{"key": "selector", "operator": "equal", "operand": "text.html.markdown"}`.
+  - `Default (OSX).sublime-keymap`: the chord `["super+k", "m"]` (D-40; before: `super+alt+m`, which the LSP package also binds) runs the toggle command with the context `{"key": "selector", "operator": "equal", "operand": "text.html.markdown"}`.
   - `Context.sublime-menu`: the entry `Open in AceMarkdownLive` runs the open command. It uses the same `is_visible()`, so it shows only in Markdown views.
 - Implementation (2026-12-12):
   - "Active view is Markdown" also means: the view is not a widget and is not loading.
@@ -895,7 +895,8 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
   - `find_helper` returns the executable and, for each location that does not operate, the location and the reason. The package writes these lines to the console and puts them in the dialog. The reasons are: "not set", "not found", "not executable", "not a file", "no executable in the bundle", "the package folder is not a link", `the package link does not point to a "plugin" folder`, and "the Packages folder is not known".
   - The console also shows the helper that the package uses.
 - Consequences: In a Markdown view, ⌘⇧P and the word "preview" show these commands together with the commands of other preview packages.
-- Rejected options: a separate "previewer" registry. It does not exist in Sublime Text.
+- Key conflicts: Sublime Text uses the binding of the package that loads last (alphabetical order). A package cannot win against a later package. Thus, the default key must be free. The User key bindings always win.
+- Rejected options: a separate "previewer" registry. It does not exist in Sublime Text. ⌘⌥M (conflict with LSP, D-40). ⌘K ⌘M (Sublime Text `set_mark`).
 
 ### ADR-013: Installation with a curl installer and GitHub release files
 

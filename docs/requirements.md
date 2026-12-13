@@ -106,7 +106,7 @@ Changed 2026-12-12 (D-37). Homebrew and Package Control are not used.
   - `Markdown Preview: Close AceMarkdownLive`
   - `Markdown Preview: Toggle AceMarkdownLive`
 - REQ-102: When the active view is not Markdown, these entries do not show.
-- REQ-103: The default key binding ⌘⌥M (`super+alt+m`) toggles the preview. It operates only in a Markdown view.
+- REQ-103: The default key binding ⌘K, M (`["super+k", "m"]`: push ⌘K, release, then push M) toggles the preview. It operates only in a Markdown view. Change 2026-12-12 (D-40): before, ⌘⌥M.
 - REQ-104: The context menu (right click) of a Markdown view has the entry `Open in AceMarkdownLive`. The entry does not show in other views.
 - REQ-105: The package finds the helper without user configuration. This is critical. See ADR-007.
 - REQ-106: If the package does not find the helper, the message lists each location that the package examined, and the installation command.
@@ -201,3 +201,4 @@ The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-1
 | D-37 | 2026-12-12 | Distribute with a `curl` installer (`install.sh`, `install-helper.sh`) and GitHub release files. Remove Homebrew (formula, tap) and Package Control. Supersedes D-05, D-06, D-07, D-33 and REQ-80 to REQ-84 (old text). One repository. | User decision. Fewer tools for the user. `curl` does not set the quarantine attribute, so the unsigned helper starts without a Gatekeeper warning. |
 | D-38 | 2026-12-12 | The helper location is `~/Library/Application Support/AceMarkdownLive/`. | User decision. The helper is not an application that the user opens. |
 | D-39 | 2026-12-12 | Updates in v1: the user runs the install command again. An update notice in the package is a later item. | User decision. |
+| D-40 | 2026-12-12 | The default key binding changes from ⌘⌥M to the chord ⌘K, M. Supersedes the key part of D-30. Release 0.1.1. | User decision. The LSP package binds ⌘⌥M (`primary+alt+m`, diagnostics panel) and loads after this package, so ⌘⌥M did not operate. ⌘K, M is free in Sublime Text and in the examined packages (1322 bindings). |

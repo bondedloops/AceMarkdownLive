@@ -27,7 +27,7 @@ The command installs the Sublime Text package and the preview helper. You do not
 
 1. Open a Markdown file in Sublime Text.
 2. Do one of these steps:
-   - Push ⌘⌥M.
+   - Push ⌘K, then M.
    - Push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**.
    - Right-click in the file and select **Open in AceMarkdownLive**.
 
@@ -37,7 +37,7 @@ The Command Palette has these commands. They show only when a Markdown file is a
 |---|---|
 | **Markdown Preview: Open in AceMarkdownLive** | Show the preview. |
 | **Markdown Preview: Close AceMarkdownLive** | Hide the preview. |
-| **Markdown Preview: Toggle AceMarkdownLive** | Show or hide the preview. ⌘⌥M does the same. |
+| **Markdown Preview: Toggle AceMarkdownLive** | Show or hide the preview. ⌘K, M does the same. |
 
 To change the key binding, open **Preferences > Package Settings > AceMarkdownLive > Key Bindings**, or select **Preferences: AceMarkdownLive Key Bindings** in the Command Palette. Write your bindings in the right file (`Packages/User/Default (OSX).sublime-keymap`).
 
@@ -49,7 +49,7 @@ You do not need Homebrew for this. The package finds the helper in the checkout.
 make helper dev-install
 ```
 
-Then open `docs/architecture.md` in Sublime Text and push ⌘⌥M. To remove the package link, run `make dev-uninstall`.
+Then open `docs/architecture.md` in Sublime Text and push ⌘K, then M. To remove the package link, run `make dev-uninstall`.
 
 ## 4. Use the preview
 
