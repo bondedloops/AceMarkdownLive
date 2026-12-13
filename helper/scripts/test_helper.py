@@ -33,6 +33,8 @@ ROOT = os.path.dirname(HELPER_DIR)
 STUB = os.path.join(HERE, "stub-renderer")
 BUNDLE_ID = "dev.bondedloops.acemarkdownlive.preview"
 EXE_NAME = "AceMarkdownLivePreview"
+INSTALL_HELPER_CMD = ("curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install-helper.sh"
+                      " | bash")
 CSP_ALLOW = ("default-src 'none'; script-src ace-app:; style-src ace-app: 'unsafe-inline'; "
              "img-src ace-app: ace-file: data: https: http:; font-src ace-app: data:; connect-src 'none'; "
              "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
@@ -427,6 +429,12 @@ def t_bundle(ctx):
     archs = subprocess.run(["lipo", "-archs", ctx.exe], capture_output=True, text=True).stdout.strip()
     vt = subprocess.run(["vtool", "-show-build", ctx.exe], capture_output=True, text=True).stdout
     minos = re.search(r"minos\s+(\S+)", vt)
+    # D-35: the executable has no absolute build path (build.sh: -file-prefix-map and strip -S).
+    with open(ctx.exe, "rb") as f:
+        data = f.read()
+    leaks = [p for p in (ROOT, HELPER_DIR, os.path.expanduser("~")) if p.encode() in data]
+    result("bundle: no absolute build path in the executable (D-35)", "FAIL" if leaks else "PASS",
+           "%d bytes; build paths found: %d" % (len(data), len(leaks)))
     result("bundle: arm64, deployment target macOS 26", "PASS" if archs == "arm64" and minos
            and minos.group(1) == "26.0" else "FAIL", "archs=%s minos=%s" % (archs, minos and minos.group(1)))
 
@@ -502,14 +510,6 @@ def t_version_source(ctx):
     ok = bool(re.fullmatch(r"\d+\.\d+\.\d+", want)) and ctx.version == want and got == want
     result("version: VERSION file is the source of Info.plist and --version", "PASS" if ok else "FAIL",
            "VERSION=%r Info.plist=%r --version=%r" % (want, ctx.version, got))
-    with open(os.path.join(ROOT, "packaging", "homebrew", "ace-markdown-live.rb")) as f:
-        formula = f.read()
-    url = re.search(r'^  url "([^"]+)"', formula, re.M)
-    checks_version = "File.read(\"VERSION\")" in formula
-    ok = url and url.group(1).endswith("/releases/download/v%s/ace-markdown-live-%s.tar.gz" % (want, want)) \
-        and checks_version
-    result("version: formula url and install check use VERSION", "PASS" if ok else "FAIL",
-           "url=%s; install compares VERSION with the formula version=%s" % (url and url.group(1), checks_version))
     # Other components (not owned by helper-app): compare only if they exist.
     others = []
     init = os.path.join(ROOT, "plugin", "ace_markdown_live", "__init__.py")
@@ -527,86 +527,6 @@ def t_version_source(ctx):
         bad = [(n, v) for n, v in others if v != want]
         result("version: other components agree with VERSION", "FAIL" if bad else "PASS",
                "VERSION=%s; %s" % (want, others))
-
-
-@check("release files")
-def t_release(ctx):
-    """docs/release.md, ADR-005, D-36: release-formula.sh, prepare-tap.sh, the tap files, the license install."""
-    import hashlib
-    import shutil
-    import tempfile
-    hb = os.path.join(ROOT, "packaging", "homebrew")
-    with open(os.path.join(ROOT, "VERSION")) as f:
-        version = f.read().strip()
-    with open(os.path.join(hb, "ace-markdown-live.rb")) as f:
-        source = f.read()
-    tmp = tempfile.mkdtemp(prefix="ace-release-", dir=ctx.out)
-    try:
-        archive = os.path.join(tmp, "ace-markdown-live-%s.tar.gz" % version)
-        with open(archive, "wb") as f:
-            f.write(b"release-formula test archive\n")
-        with open(archive, "rb") as f:
-            sha = hashlib.sha256(f.read()).hexdigest()
-        r = subprocess.run([os.path.join(hb, "release-formula.sh"), version, archive],
-                           capture_output=True, text=True, timeout=30)
-        out = r.stdout
-        url = "https://github.com/bondedloops/AceMarkdownLive/releases/download/v%s/ace-markdown-live-%s.tar.gz" \
-            % (version, version)
-        rest_same = [l for l in out.splitlines() if not l.startswith(("  url ", "  sha256 "))] == \
-            [l for l in source.splitlines() if not l.startswith(("  url ", "  sha256 "))]
-        formula = os.path.join(tmp, "ace-markdown-live.rb")
-        with open(formula, "w") as f:
-            f.write(out)
-        syntax = subprocess.run(["ruby", "-c", formula], capture_output=True, text=True).returncode
-        ok = (r.returncode == 0 and ('  url "%s"' % url) in out and ('  sha256 "%s"' % sha) in out and rest_same
-              and syntax == 0)
-        result("release: release-formula.sh writes the release url and the archive sha256", "PASS" if ok else "FAIL",
-               "exit=%d url ok=%s sha256 ok=%s other lines unchanged=%s ruby -c exit=%d stderr=%r"
-               % (r.returncode, url in out, sha in out, rest_same, syntax, r.stderr.strip()[:120]))
-        bad = subprocess.run([os.path.join(hb, "release-formula.sh"), "9.9.9", archive], capture_output=True,
-                             text=True, timeout=30)
-        result("release: release-formula.sh refuses a version that is not the VERSION file",
-               "PASS" if bad.returncode == 1 and bad.stdout == "" else "FAIL",
-               "exit=%d stderr=%r" % (bad.returncode, bad.stderr.strip()))
-        tap = os.path.join(tmp, "tap")
-        subprocess.run(["git", "init", "-q", tap], check=True)
-        placeholder = subprocess.run([os.path.join(hb, "prepare-tap.sh"), tap, os.path.join(hb, "ace-markdown-live.rb")],
-                                     capture_output=True, text=True, timeout=30)
-        p = subprocess.run([os.path.join(hb, "prepare-tap.sh"), tap, formula], capture_output=True, text=True,
-                           timeout=30)
-        files = sorted(os.path.relpath(os.path.join(d, n), tap) for d, _, ns in os.walk(tap) if ".git" not in
-                       os.path.relpath(d, tap).split(os.sep) for n in ns)
-        with open(os.path.join(tap, "Formula", "ace-markdown-live.rb")) as f:
-            copied = f.read() == out
-        want = [".github/dependabot.yml", ".github/workflows/publish.yml", ".github/workflows/tests.yml",
-                ".github/workflows/verify-install.yml", "Formula/ace-markdown-live.rb", "README.md"]
-        ok = placeholder.returncode == 1 and p.returncode == 0 and files == want and copied
-        result("release: prepare-tap.sh fills a tap checkout and refuses the placeholder sha256",
-               "PASS" if ok else "FAIL", "placeholder exit=%d; exit=%d; files=%s; formula copied=%s"
-               % (placeholder.returncode, p.returncode, files, copied))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    with open(os.path.join(hb, "tap", ".github", "workflows", "tests.yml")) as f:
-        tests = f.read()
-    with open(os.path.join(hb, "tap", ".github", "workflows", "publish.yml")) as f:
-        publish = f.read()
-    with open(os.path.join(hb, "tap", "README.md")) as f:
-        readme = f.read()
-    ok = ("os: [ macos-26 ]" in tests and "ubuntu" not in tests and "brew test-bot --only-formulae" in tests
-          and "brew pr-pull" in publish and "--github-packages" not in publish
-          and "brew install bondedloops/tap/ace-markdown-live" in readme)
-    result("release: tap files (test-bot on macos-26 only, pr-pull to GitHub Releases, README install command)",
-           "PASS" if ok else "FAIL", "tests.yml macos-26 only=%s; publish.yml pr-pull=%s; README=%s"
-           % ("os: [ macos-26 ]" in tests and "ubuntu" not in tests, "brew pr-pull" in publish,
-              "brew install bondedloops/tap/ace-markdown-live" in readme))
-    lic = ('doc.install "LICENSE", "helper/Resources/renderer/LICENSES.txt"' in source
-           and 'doc.install "THIRD_PARTY_NOTICES.md" if File.exist?("THIRD_PARTY_NOTICES.md")' in source
-           and 'assert_path_exists doc/"LICENSES.txt"' in source)
-    present = [n for n in ("LICENSE", "THIRD_PARTY_NOTICES.md", "helper/Resources/renderer/LICENSES.txt")
-               if os.path.isfile(os.path.join(ROOT, n))]
-    result("release: the formula installs the license texts in share/doc (D-36)",
-           "PASS" if lic and "LICENSE" in present and "helper/Resources/renderer/LICENSES.txt" in present else "FAIL",
-           "install and test lines=%s; files in the tree=%s" % (lic, present))
 
 
 @check("page watchdog")
@@ -678,6 +598,11 @@ def t_renderer_missing(ctx):
         result("renderer missing is a fatal error", "PASS" if ok else "FAIL",
                "ready=%s; error=%s; exit=%s" % (ready and {k: ready[k] for k in ("protocol", "renderer_version")},
                                                  err and {k: err[k] for k in ("code", "fatal")}, code))
+        # ADR-013: the message gives the install-helper.sh command, not Homebrew.
+        msg = (err or {}).get("message", "")
+        ok = INSTALL_HELPER_CMD in msg and "brew" not in msg
+        result("renderer missing: the message gives the install-helper.sh command (ADR-013)",
+               "PASS" if ok else "FAIL", "message=%r" % msg[-160:])
     finally:
         h.kill()
         h.dump()
@@ -1457,7 +1382,6 @@ def main():
     t_core(ctx)
     t_bundle(ctx)
     t_icon(ctx)
-    t_release(ctx)
     t_version(ctx)
     t_version_source(ctx)
     t_finder(ctx)

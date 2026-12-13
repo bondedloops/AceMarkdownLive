@@ -1,6 +1,7 @@
 # CI for AceMarkdownLive. See docs/architecture.md, section 6, and ADR-005.
 # - helper: build with the Command Line Tools only (REQ-82, R-04) on macOS 26 arm64 (R-06),
-#   then run the self-verifying helper tests (helper/scripts/test.sh).
+#   then run the self-verifying helper tests (helper/scripts/test.sh) and the installer tests
+#   (tests/installer: install.sh in a temporary HOME against a fake local release of this build).
 #   When helper/Resources/renderer/ exists, test.sh also runs the scroll, link and image checks
 #   with the shipped renderer ("real renderer: ..." checks).
 # - renderer: check that the committed renderer bundle is the same as a new build (ADR-006), and run
@@ -48,6 +49,11 @@ jobs:
 
       - name: Run the helper tests
         run: helper/scripts/test.sh --clt --no-build
+
+      - name: Run the installer tests (install.sh, install-helper.sh; ADR-013)
+        env:
+          ACE_INSTALLER_TESTS_REQUIRE_BUILD: "1"
+        run: python3 -m unittest discover -s tests/installer -t tests/installer -v
 
       - name: Upload the test evidence
         if: always()
