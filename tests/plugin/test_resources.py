@@ -23,7 +23,8 @@ def defined_commands():
 
 class ResourceTest(unittest.TestCase):
     def test_palette(self):
-        entries = [(e["caption"], e["command"]) for e in load("AceMarkdownLive.sublime-commands")]
+        entries = [(e["caption"], e["command"]) for e in load("AceMarkdownLive.sublime-commands")
+                   if e["command"].startswith(PREFIX)]
         self.assertEqual(entries, [
             ("Markdown Preview: Open in AceMarkdownLive", PREFIX + "open_preview"),
             ("Markdown Preview: Close AceMarkdownLive", PREFIX + "close_preview"),
@@ -44,20 +45,53 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(load("Context.sublime-menu"), [
             {"caption": "Open in AceMarkdownLive", "command": PREFIX + "open_preview"}])
 
-    def test_main_menu_files_exist(self):
-        def files(item):
-            if isinstance(item, dict):
-                base = item.get("args", {}).get("base_file")
-                if base:
-                    yield base.replace("${packages}/AceMarkdownLive/", "")
-                item = item.get("children", [])
-            for child in item if isinstance(item, list) else []:
-                yield from files(child)
+    # edit_settings shows the package file read-only next to the file in
+    # Packages/User, which gets the changes of the user.
+    PREFERENCES = [
+        ("AceMarkdownLive.sublime-settings", "{\n\t$0\n}\n"),
+        ("Default (OSX).sublime-keymap", "[\n\t$0\n]\n")]
 
-        names = list(files(load("Main.sublime-menu")))
-        self.assertEqual(len(names), 2)
-        for name in names:
+    def check_preferences(self, entries):
+        self.assertEqual([e["command"] for e in entries], ["edit_settings"] * 2)
+        self.assertEqual([e["args"] for e in entries], [
+            {"base_file": "${packages}/AceMarkdownLive/" + name, "default": default}
+            for name, default in self.PREFERENCES])
+        for name, _ in self.PREFERENCES:
             self.assertTrue(os.path.isfile(os.path.join(support.PLUGIN, name)), name)
+
+    def test_main_menu_uses_edit_settings(self):
+        package = load("Main.sublime-menu")[0]["children"][0]["children"][0]
+        self.assertEqual(package["caption"], "AceMarkdownLive")
+        self.assertEqual([e["caption"] for e in package["children"]],
+                         ["Settings", "Key Bindings"])
+        self.check_preferences(package["children"])
+
+    def test_palette_preferences(self):
+        entries = [e for e in load("AceMarkdownLive.sublime-commands")
+                   if not e["command"].startswith(PREFIX)]
+        self.assertEqual([e["caption"] for e in entries], [
+            "Preferences: AceMarkdownLive Settings",
+            "Preferences: AceMarkdownLive Key Bindings"])
+        self.check_preferences(entries)
+
+    def test_install_message(self):
+        messages = load("messages.json")
+        self.assertEqual(messages, {"install": "messages/install.txt"})
+        with open(os.path.join(support.PLUGIN, messages["install"]), encoding="utf-8") as stream:
+            text = stream.read()
+        self.assertIn("brew install bondedloops/tap/ace-markdown-live", text)
+        self.assertIn("\u2318\u2325M", text)
+
+    def test_channel_entry(self):
+        path = os.path.join(support.PLUGIN, "..", "packaging", "package-control", "entry.json")
+        with open(path, encoding="utf-8") as stream:
+            entry = json.load(stream)
+        self.assertEqual(entry["name"], "AceMarkdownLive")
+        self.assertEqual(entry["details"], "https://github.com/bondedloops/AceMarkdownLive")
+        self.assertEqual(entry["labels"], ["markdown", "preview"])
+        self.assertEqual(entry["releases"], [{
+            "sublime_text": ">=4107", "platforms": ["osx-arm64"],
+            "asset": "AceMarkdownLive.sublime-package"}])
 
 
 if __name__ == "__main__":

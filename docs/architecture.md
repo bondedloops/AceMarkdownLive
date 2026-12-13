@@ -179,6 +179,7 @@ Status: Confirmed (2026-12-12).
     ```
 
   - Source: Package Control `example-repository.json` ("Packages can be deployed as pre-compiled zip archives or sublime-package files via BitBucket/GitHub/GitLab releases, by specifying "asset" key"), https://github.com/wbond/package_control/blob/master/example-repository.json. Tags must be semantic versions: https://packagecontrol.io/docs/submitting_a_package.
+- Note (2026-12-12): the check of the default channel does not accept `asset` at this time. See `docs/release.md`, "Package Control".
 - The package must operate when it is a zipped `.sublime-package` file. Thus, the plugin must not read its own files with `open()`. It uses `sublime.load_resource` if it must read a package file.
 
 ### 3.2 Python version of the plugin host

@@ -42,7 +42,7 @@ The Command Palette has these commands. They show only when a Markdown file is a
 | **Markdown Preview: Close AceMarkdownLive** | Hide the preview. |
 | **Markdown Preview: Toggle AceMarkdownLive** | Show or hide the preview. ⌘⌥M does the same. |
 
-To change the key binding, open **Preferences > Package Settings > AceMarkdownLive > Key Bindings**.
+To change the key binding, open **Preferences > Package Settings > AceMarkdownLive > Key Bindings**, or select **Preferences: AceMarkdownLive Key Bindings** in the Command Palette. Write your bindings in the right file (`Packages/User/Default (OSX).sublime-keymap`).
 
 ### 3.1 Try a development build
 
@@ -79,7 +79,12 @@ The preview removes unsafe HTML. Scripts in a document do not run.
 
 ## 5. Settings
 
-Open **Preferences > Package Settings > AceMarkdownLive > Settings**.
+Do one of these steps:
+
+- Open **Preferences > Package Settings > AceMarkdownLive > Settings**.
+- Push ⌘⇧P and select **Preferences: AceMarkdownLive Settings**.
+
+Sublime Text shows two files. The left file contains the defaults and you cannot change it. Write your settings in the right file. That file is `Packages/User/AceMarkdownLive.sublime-settings`. A package upgrade does not change it.
 
 | Setting | Default | Description |
 |---|---|---|

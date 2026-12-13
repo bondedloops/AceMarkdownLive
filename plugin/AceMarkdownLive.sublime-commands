@@ -1,5 +1,21 @@
 [
     { "caption": "Markdown Preview: Open in AceMarkdownLive", "command": "ace_markdown_live_open_preview" },
     { "caption": "Markdown Preview: Close AceMarkdownLive", "command": "ace_markdown_live_close_preview" },
-    { "caption": "Markdown Preview: Toggle AceMarkdownLive", "command": "ace_markdown_live_toggle_preview" }
+    { "caption": "Markdown Preview: Toggle AceMarkdownLive", "command": "ace_markdown_live_toggle_preview" },
+    {
+        "caption": "Preferences: AceMarkdownLive Settings",
+        "command": "edit_settings",
+        "args": {
+            "base_file": "${packages}/AceMarkdownLive/AceMarkdownLive.sublime-settings",
+            "default": "{\n\t$0\n}\n"
+        }
+    },
+    {
+        "caption": "Preferences: AceMarkdownLive Key Bindings",
+        "command": "edit_settings",
+        "args": {
+            "base_file": "${packages}/AceMarkdownLive/Default (OSX).sublime-keymap",
+            "default": "[\n\t$0\n]\n"
+        }
+    }
 ]
