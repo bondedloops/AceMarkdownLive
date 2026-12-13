@@ -125,7 +125,10 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
   - The results and the snapshots are in `build/helper-test/`.
   - If `helper/Resources/renderer/` exists (or with `--renderer-dir DIR`), the scroll, link and image checks also run with the real renderer. Their names start with `real renderer:`.
 
-- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then run `helper/scripts/test.sh`.
+- Change the version:
+  1. Edit the file `VERSION` in the repository root (one line, for example `0.2.0`). It is the source of the version. `build.sh` writes it into the helper bundle.
+  2. Write the same value into `plugin/ace_markdown_live/__init__.py` (`__version__`) and into `renderer/package.json` and the two root `version` fields of `renderer/package-lock.json`. Then run `make bundle`. Only the version strings in `helper/Resources/renderer/` change.
+  3. Run `helper/scripts/test.sh`. The check "version: other components agree with VERSION" fails if a value is different.
 
 - Test the installer (`install.sh`, `install-helper.sh`) after a build. The tests use a temporary HOME and a fake local release. They do not change your installation:
 

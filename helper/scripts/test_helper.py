@@ -580,7 +580,7 @@ def t_watchdog(ctx):
 def t_finder(ctx):
     r = subprocess.run([ctx.exe, "--no-alert"], capture_output=True, text=True, timeout=10)
     msg = "AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and push " \
-          "\u2318\u2325M, or select \"Markdown Preview: Open in AceMarkdownLive\" in the Command Palette."
+          "\u2318K, then M, or select \"Markdown Preview: Open in AceMarkdownLive\" in the Command Palette."
     ok = r.returncode == 2 and msg in r.stderr and r.stdout == ""
     result("start without --stdio shows the start message", "PASS" if ok else "FAIL",
            "exit=%d stderr=%r stdout=%r" % (r.returncode, r.stderr.strip()[:140], r.stdout[:40]))
