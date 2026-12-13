@@ -989,7 +989,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - CI (`.github/workflows/ci.yml`): the helper job (build and `test.sh`), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
 - Installer: `tests/installer/` (ADR-013, "Implementation"). The CI helper job runs them after the build.
 - Release (`.github/workflows/release.yml`): a dry run on each pull request that changes release files. It builds the release files and runs `install.sh` against them in a temporary HOME (ADR-013).
-- Lint: `actionlint .github/workflows/*.yml` and `shellcheck -s sh install.sh install-helper.sh` (no findings).
+- Lint: `actionlint .github/workflows/*.yml` and `shellcheck -s sh install.sh install-helper.sh` (no findings). The CI job `shell-lint` (Ubuntu) runs `shellcheck`, because the macOS runner does not have it.
 
 ### 6.1 Helper tests
 

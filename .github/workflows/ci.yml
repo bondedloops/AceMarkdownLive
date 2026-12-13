@@ -7,6 +7,7 @@
 # - renderer: check that the committed renderer bundle is the same as a new build (ADR-006), and run
 #   the renderer WebKit checks (test:webkit, needs a GUI session: the macOS runners have one).
 #   The steps are skipped while renderer/package.json (or the script) does not exist.
+# - shell-lint: shellcheck of the installer and the helper scripts (Ubuntu has shellcheck; macOS has not).
 # - plugin: the package unit tests (python3 -m unittest discover -s tests/plugin).
 #   Skipped while tests/plugin/ does not exist.
 name: CI
@@ -120,3 +121,17 @@ jobs:
           else
             echo "tests/plugin/ is missing: skip the package unit tests."
           fi
+
+  shell-lint:
+    name: Shell lint (install.sh, install-helper.sh, helper scripts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run shellcheck (sh and bash for the installer)
+        run: |
+          shellcheck --version
+          shellcheck -s sh install.sh install-helper.sh
+          shellcheck -s bash install.sh install-helper.sh
+          shellcheck helper/scripts/*.sh
