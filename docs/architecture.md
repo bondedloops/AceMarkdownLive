@@ -926,7 +926,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
   - The installer downloads from `https://github.com/bondedloops/AceMarkdownLive/releases/latest/download/...` (or the release of `--version`).
   - It verifies each file with `SHA256SUMS` (`shasum -a 256`) before it changes anything.
   - It installs to a temporary folder, then moves the result into place in one step (`mv`). Thus, a failed download leaves the old installation unchanged.
-  - It stops a running helper of an earlier version is not necessary: the package starts the new helper at the next start (ADR-007 "Upgrade while the helper runs").
+  - The installer does not stop a running helper. The package starts the new helper at the next start (ADR-007, "Upgrade while the helper runs").
   - Locations: REQ-87. No `sudo`. No change outside `~/Library/Application Support/`.
   - It removes the attribute `com.apple.quarantine` from the installed helper if it is present (for example, if the user downloaded the file with a browser). `curl` itself does not set it.
   - The script is POSIX `sh` compatible with `bash` and the macOS `zsh`. It uses only tools that macOS has: `curl`, `shasum`, `tar`, `uname`, `sw_vers`, `xattr`, `codesign`.
