@@ -79,7 +79,7 @@ class RealHelperTest(unittest.TestCase):
         view = FakeView("# Title\n\n" + "A paragraph.\n\n" * 100,
                         path=os.path.join(support.HERE, "fixtures", "run.md"))
         host = FakeHost(view, {"helper_path": APP})
-        messages, processes = [], []
+        messages, processes, sent = [], [], []
 
         def spawn(executable, on_message, *args):
             def record(message):
@@ -87,6 +87,13 @@ class RealHelperTest(unittest.TestCase):
                 on_message(message)
 
             process = HelperProcess(executable, record, *args, extra_args=helper_arguments())
+            send = process.send
+
+            def record_send(message):
+                sent.append(message)
+                send(message)
+
+            process.send = record_send
             processes.append(process)
             return process
 
@@ -118,7 +125,8 @@ class RealHelperTest(unittest.TestCase):
 
         # A package scroll makes no echo.
         view.position = (0.0, 800.0)
-        settle(1.0)
+        loop.run_until(lambda: protocol.scroll(view.id(), 40.0) in sent, 5)
+        settle(1.0)  # an echo would arrive in this time
         self.assertEqual(of("scroll"), [])
 
         # A stale rev gets no "rendered".
