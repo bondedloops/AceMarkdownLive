@@ -99,7 +99,7 @@ class MakefileTest(unittest.TestCase):
     TARGETS = [
         "help", "setup", "bundle", "bundle-check", "helper", "helper-clt", "package",
         "dev-install", "dev-uninstall", "run", "test", "test-renderer", "test-plugin",
-        "test-helper", "snapshots", "lint", "dist", "brew-test", "clean"]
+        "test-helper", "test-installer", "snapshots", "lint", "release-files", "clean"]
 
     def make(self, *args):
         # MAKEFLAGS of an outer make must not change the result.
@@ -134,23 +134,6 @@ class MakefileTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout)
             with open(calls) as stream:
                 self.assertEqual(stream.read().splitlines(), ["--prefix renderer run build:check"])
-
-    def test_dist_takes_the_version_from_the_version_file(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as temp:
-            shutil.copy(os.path.join(ROOT, "Makefile"), temp)
-            env = dict((k, v) for k, v in os.environ.items()
-                       if not k.startswith(("MAKE", "MFLAGS")))
-
-            def dry_run():
-                return subprocess.run(
-                    ["make", "-C", temp, "-n", "dist"], env=env, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, universal_newlines=True).stdout
-
-            self.assertIn('missing \\"VERSION\\"', dry_run())
-            with open(os.path.join(temp, "VERSION"), "w") as stream:
-                stream.write("9.8.7\n")
-            self.assertIn("build/ace-markdown-live-9.8.7.tar.gz", dry_run())
 
     @unittest.skipUnless(os.path.isfile(os.path.join(ROOT, "VERSION")),
                          "no VERSION file yet (component helper-app)")

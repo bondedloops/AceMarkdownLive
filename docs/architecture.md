@@ -976,12 +976,11 @@ The `Makefile` has these targets. Each target has a `##` comment. `help` prints 
 | `test-helper` | Run `helper/scripts/test.sh` (section 6.1). Does not need Xcode. |
 | `snapshots` | Write the HTML snapshots of the fixtures again. |
 | `lint` | Run the linters for Python, JavaScript and Swift. |
-| `dist` | Make the source archive for a local Homebrew test. |
-| `brew-test` | Install the formula from a local tap with `--build-from-source`, then run `brew test` and `brew audit`. |
+| `test-installer` | Build the helper, then run the tests in `tests/installer/` (owner `helper-app`). |
+| `release-files` | Build the helper and the package, then make the release files in `build/release/` with `helper/scripts/release-files.sh` (ADR-013). |
 | `clean` | Remove `build/` and other generated files. |
 
 - A target that uses a file of a different component stops with a message if that file does not exist.
-- Version contract (2026-12-12): the root file `VERSION` (owner `helper-app`, ADR-005) is the only source of the version. `make dist` and `make brew-test` read the archive name from it. The `Makefile` has no copy. The package keeps `__version__` in `plugin/ace_markdown_live/__init__.py`, because the installed package does not contain the root file. A package test and `helper/scripts/test.sh` fail if the two values are different.
+- Version contract (2026-12-12): the root file `VERSION` (owner `helper-app`, ADR-005) is the only source of the version. `helper/scripts/release-files.sh` reads the version of the release files from it. The `Makefile` has no copy. The package keeps `__version__` in `plugin/ace_markdown_live/__init__.py`, because the installed package does not contain the root file. A package test and `helper/scripts/test.sh` fail if the two values are different.
 - `lint` skips a linter that is not installed and reports the skip.
-- `brew-test` installs the formula from the local tap `local/ace-test` and removes it after the test.
 - Note: the bundle name has a space. The `Makefile` must put each path with the bundle name in quotes. A `make` target name must not contain the bundle name.
