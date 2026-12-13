@@ -19,6 +19,10 @@ Then restart Sublime Text, open a Markdown file and push ⌘K, then M.
 
 You do not need Homebrew, Package Control, Xcode or an administrator password. Requirements: macOS 26 or later on an Apple Silicon Mac, and Sublime Text 4.
 
+## Use
+
+Open a Markdown file and push ⌘K, then M. Or push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**. Or right-click in the file and select **Open in AceMarkdownLive**.
+
 ## Features
 
 - GitHub CSS and GitHub Flavored Markdown: tables, task lists, alerts, footnotes, front 
@@ -34,10 +38,6 @@ You do not need Homebrew, Package Control, Xcode or an administrator password. R
 
 - macOS 26 (Tahoe) or later, on an Apple Silicon Mac.
 - Sublime Text 4 (build 4107 or later).
-
-## Use
-
-Open a Markdown file and push ⌘K, then M. Or push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**. Or right-click in the file and select **Open in AceMarkdownLive**.
 
 ## Update or remove
 
