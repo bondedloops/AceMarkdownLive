@@ -28,6 +28,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tmp-loop:
+    name: TEMPORARY real-helper loop
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: helper/scripts/build.sh --clt
+      - name: Instrument a copy of the renderer
+        run: |
+          cp -R helper/Resources/renderer "$RUNNER_TEMP/rend"
+          cat >> "$RUNNER_TEMP/rend/renderer.js" <<'JS'
+
+          ;(function(){const p=m=>window.webkit.messageHandlers.ace.postMessage({type:'log',level:'dbg',message:m});const s=()=>`y=${scrollY} h=${document.documentElement.scrollHeight} ${innerWidth}x${innerHeight} t=${performance.now().toFixed(0)} vis=${document.visibilityState}`;for(const t of ['scroll','resize','wheel','pointerdown','pointermove','keydown','visibilitychange'])window.addEventListener(t,()=>p(t+' '+s()),{capture:true,passive:true});const st=window.scrollTo.bind(window);window.scrollTo=(x,y)=>{p('scrollTo '+y+' '+s());st(x,y);p('after '+s())};})();
+          JS
+      - name: Loop, visible
+        run: ACE_RENDERER_DIR="$RUNNER_TEMP/rend" python3 tests/plugin/tmp_loop.py 100
+      - name: Loop, invisible
+        if: always()
+        run: ACE_TEST_INVISIBLE=1 ACE_RENDERER_DIR="$RUNNER_TEMP/rend" python3 tests/plugin/tmp_loop.py 100
   helper:
     name: Helper (Command Line Tools only, macOS 26 arm64)
     runs-on: macos-26
