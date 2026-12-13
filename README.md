@@ -7,7 +7,7 @@ renders complex .md files in a stunningly beautiful way. It even supports [Merma
 diagrams out of the box. The preview intentionally looks the way your markdown will look 
 on GitHub, which is where they usually end-up anyway. You never need to wonder.
 
-Version 0.1.0.
+Version 0.1.1.
 
 ## Install
 

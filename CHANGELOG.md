@@ -2,7 +2,7 @@
 
 This file uses ASD-STE100 Simplified Technical English.
 
-## 0.1.1 (not released)
+## 0.1.1 (2026-12-12)
 
 - The key binding is now ⌘K, then M. ⌘⌥M did not operate when the LSP package was installed, because LSP uses the same key.
 
