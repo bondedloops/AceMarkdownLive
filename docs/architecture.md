@@ -425,6 +425,8 @@ Implementation (`scroll-math.js`):
 
 ### ADR-005: Distribution of the helper as a Homebrew formula with bottles
 
+- **Superseded by ADR-013 (2026-12-12, D-37).** The text below is history.
+
 - Status: Accepted (2026-12-12). Verification findings added (2026-12-12).
 - Context: The project has no Apple Developer ID. Thus, the helper cannot be signed or notarized. macOS Gatekeeper blocks quarantined unsigned applications.
 - Decision:
@@ -542,11 +544,11 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 - The package examines these locations, in this sequence. It uses the first location that has an executable file:
   1. The setting `helper_path`. The value can be the `.app` bundle or the executable in it. A `~` at the start is expanded.
   2. Development checkout (D-31, change 2026-12-12): if the package folder (`sublime.packages_path()/AceMarkdownLive`) is a symbolic link, the package resolves it. If the target is `<checkout>/plugin`, the package uses `<checkout>/build/AceMarkdownLive Preview.app`.
-  3. `/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app` (Apple Silicon).
-- The package examines the locations again at each start of the helper. It does not keep a result from an earlier start. Thus, a `brew install` or `make helper` after a failed start operates without a restart of Sublime Text.
+  3. `~/Library/Application Support/AceMarkdownLive/AceMarkdownLive Preview.app` (the installer location, ADR-013, change 2026-12-12).
+  - The Homebrew location is removed (D-37).
+- The package examines the locations again at each start of the helper. It does not keep a result from an earlier start. Thus, an installation or `make helper` after a failed start operates without a restart of Sublime Text.
 - A location operates only if the executable exists and has execute permission. A `.app` bundle without the executable is skipped, and the package writes the reason to the console.
-- The `opt` path is a symbolic link that Homebrew keeps. It does not change when the version changes.
-- The package does not call `brew` and does not use `PATH`. A Sublime Text process that starts from the Dock does not have the shell `PATH`. A Homebrew installation in a custom prefix is Tier 3. These users use `helper_path`.
+- The package does not use `PATH`. A Sublime Text process that starts from the Dock does not have the shell `PATH`.
 
 #### Start
 
@@ -912,6 +914,29 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
   - The console also shows the helper that the package uses.
 - Consequences: In a Markdown view, ⌘⇧P and the word "preview" show these commands together with the commands of other preview packages.
 - Rejected options: a separate "previewer" registry. It does not exist in Sublime Text.
+
+### ADR-013: Installation with a curl installer and GitHub release files
+
+- Status: Accepted (2026-12-12, D-37). Supersedes ADR-005.
+- Context: Homebrew needs a separate tap repository. The Package Control channel check does not accept release assets. The user wants one command and no package manager.
+- Decision:
+  - Install command: `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash`.
+  - Helper only: `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install-helper.sh | bash`. `install.sh` uses the same helper steps.
+  - Release files (built by CI on a `v*` tag, on the GitHub runner): `AceMarkdownLive-Preview-X.Y.Z-arm64.tar.gz` (the helper bundle), `AceMarkdownLive.sublime-package`, `SHA256SUMS`.
+  - The installer downloads from `https://github.com/bondedloops/AceMarkdownLive/releases/latest/download/...` (or the release of `--version`).
+  - It verifies each file with `SHA256SUMS` (`shasum -a 256`) before it changes anything.
+  - It installs to a temporary folder, then moves the result into place in one step (`mv`). Thus, a failed download leaves the old installation unchanged.
+  - It stops a running helper of an earlier version is not necessary: the package starts the new helper at the next start (ADR-007 "Upgrade while the helper runs").
+  - Locations: REQ-87. No `sudo`. No change outside `~/Library/Application Support/`.
+  - It removes the attribute `com.apple.quarantine` from the installed helper if it is present (for example, if the user downloaded the file with a browser). `curl` itself does not set it.
+  - The script is POSIX `sh` compatible with `bash` and the macOS `zsh`. It uses only tools that macOS has: `curl`, `shasum`, `tar`, `uname`, `sw_vers`, `xattr`, `codesign`.
+  - The whole script is inside a function that runs on the last line. Thus, a download that stops in the middle does not run part of the script.
+- Why there is no Gatekeeper warning: Gatekeeper examines only files with the quarantine attribute. `curl` and `tar` do not set it. The helper has an ad-hoc signature, which Apple Silicon needs.
+- Consequences:
+  - The repository must be public (REQ-85, user approval).
+  - There is no automatic update in v1 (D-39).
+  - The files `packaging/homebrew/` and `packaging/package-control/` are removed.
+- Rejected options: Homebrew formula and tap (ADR-005); Package Control channel (blocked by the channel check); a `.dmg` or `.zip` for a browser download (the browser sets the quarantine attribute, and Gatekeeper blocks the unsigned helper).
 
 ## 5. Performance
 

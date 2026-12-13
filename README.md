@@ -20,21 +20,16 @@ Status: pre-release (0.1.0).
 
 - macOS 26 (Tahoe) or later, on an Apple Silicon Mac.
 - Sublime Text 4 (build 4107 or later).
-- Homebrew.
 
 ## Installation
 
-1. Install the preview helper:
+Run this command in Terminal:
 
-   ```sh
-   brew install bondedloops/tap/ace-markdown-live
-   ```
+```sh
+curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash
+```
 
-2. In Sublime Text, install the package **AceMarkdownLive** with Package Control.
-
-You do not need Xcode.
-
-> **Note:** If no prebuilt helper is available for your Mac, Homebrew compiles the helper. Compilation needs the Xcode Command Line Tools. If the installation fails with a compiler error, run `xcode-select --install`. Then do step 1 again.
+It installs the Sublime Text package and the preview helper. You do not need Homebrew, Package Control, Xcode or an administrator password. To update, run it again. To remove, add `-s -- --uninstall` after `bash`.
 
 ## Use
 

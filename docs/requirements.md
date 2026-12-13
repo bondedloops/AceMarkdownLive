@@ -84,11 +84,16 @@ The preview must also show Mermaid diagrams.
 
 ### 3.8 Installation
 
-- REQ-80: The user installs the Sublime Text package with Package Control.
-- REQ-81: The user installs the preview helper with Homebrew: `brew install bondedloops/tap/ace-markdown-live`.
-- REQ-82: The Homebrew installation must not need Xcode. It must not need Apple code signing or notarization.
-- REQ-83: If the helper is not installed, the package shows a message with the installation command.
-- REQ-84: The "helper not found" message also tells the user to run `xcode-select --install` if the Homebrew installation fails. The README and `usage.md` contain the same note.
+Changed 2026-12-12 (D-37). Homebrew and Package Control are not used.
+
+- REQ-80: The user installs the package and the helper with one command: `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash`.
+- REQ-81: `install-helper.sh` installs only the helper: `curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install-helper.sh | bash`.
+- REQ-82: The installation must not need Homebrew, Package Control, Xcode, `sudo`, Apple code signing or notarization. macOS must not show a Gatekeeper warning.
+- REQ-83: If the helper is not installed, the package shows a message with the `install-helper.sh` command and a "Copy Command" button.
+- REQ-84: The installer verifies each downloaded file with the SHA-256 checksums of the release. If a checksum is wrong, it stops and changes nothing.
+- REQ-86: The installer has the options `--uninstall` and `--version X.Y.Z`. When the user runs it again, it updates to the latest release.
+- REQ-87: The installer installs the helper to `~/Library/Application Support/AceMarkdownLive/AceMarkdownLive Preview.app` and the package to `~/Library/Application Support/Sublime Text/Installed Packages/AceMarkdownLive.sublime-package`.
+- REQ-88: The installer checks the platform (macOS 26 or later, Apple Silicon) and that Sublime Text is installed. It warns if a development link (`make dev-install`) is active.
 - REQ-85: The repository becomes public only after the user approves it. Ask the user before each change of visibility.
 
 ### 3.9 Development
@@ -193,3 +198,6 @@ The `spike` sub-agent examined R-01, R-02 and R-05 with a prototype on 2026-12-1
 | D-34 | 2026-12-12 | The project has an application icon: the "split view" design (editor, preview with a diagram, sync arrows). Source: `docs/assets/icon.svg`. | User decision (variant B). |
 | D-35 | 2026-12-12 | No private names (the user's personal names and personal account names) in any file, commit, branch, pull request text or release. Paths in documents and evidence use `~` or relative paths. Release files are built on CI runners. | User requirement. |
 | D-36 | 2026-12-12 | Third-party notices: `THIRD_PARTY_NOTICES.md` in the repository, `LICENSES.txt` in the helper, and the notices in `share/doc` of the Homebrew installation. No code from QuickMD is used. No credit line for QuickMD. | User decision. License obligations of the bundled packages. |
+| D-37 | 2026-12-12 | Distribute with a `curl` installer (`install.sh`, `install-helper.sh`) and GitHub release files. Remove Homebrew (formula, tap) and Package Control. Supersedes D-05, D-06, D-07, D-33 and REQ-80 to REQ-84 (old text). One repository. | User decision. Fewer tools for the user. `curl` does not set the quarantine attribute, so the unsigned helper starts without a Gatekeeper warning. |
+| D-38 | 2026-12-12 | The helper location is `~/Library/Application Support/AceMarkdownLive/`. | User decision. The helper is not an application that the user opens. |
+| D-39 | 2026-12-12 | Updates in v1: the user runs the install command again. An update notice in the package is a later item. | User decision. |
