@@ -568,6 +568,7 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
 | `--frame-name NAME` | Tests only | Use another user defaults key for the free frame. Two helpers can then run at the same time. |
 | `--no-alert` | Tests only | Without `--stdio`: do not show the dialog. |
 | `--page-ready-timeout SECONDS` | Tests only | The time of the `pageReady` watchdog (ADR-011). Default: 5 seconds. |
+| `--test-invisible` | Tests only | Invisible test mode (section 6.1, "Invisible test mode"). The window is transparent, it ignores the mouse, and it is off all screens. The helper never activates itself. |
 
 - If the renderer files are missing, the helper sends `ready` (with `renderer_version: ""`), then `error` with `code: "renderer_missing"` and `fatal: true`. Then it stops with the exit code 3.
 
@@ -831,6 +832,7 @@ The page sends each message with `window.webkit.messageHandlers.ace.postMessage(
 - Problem: if `renderer.js` fails while it loads, the page sends no `pageReady`. The helper keeps each `render` and never calls the page. The package gets no `rendered`, and the user sees an empty window with no message.
 - The helper adds a native user script at document start. It sends each page `error` event as an `error` message. A native user script is not subject to the page CSP. Thus, the helper also gets errors that occur before the renderer registers its own listener.
 - When the helper loads the page, it starts a timer (5 seconds, `--page-ready-timeout`). If no `pageReady` arrives from this page load, the helper sends one `error` with `code: "page_not_ready"`, `fatal: false`, and a message with the last page error. The helper does not stop. A later `pageReady` operates as usual.
+- Change (2026-12-12, flaky check in CI run 49070985746): on a slow machine, the time ended before the page had run its scripts. The report then said "No page error was reported", although the page failed some time later. Now, if the page load has not ended (`didFinish` or `didFail`) when the time ends, the helper waits for the end of the load and then sends the report. Thus the report has the page errors of the load. If the load does not end, the helper sends the report after one more period of the same time. The helper sends one report for each page load. Regression check: `page watchdog: timer ends before the page loads` (time 0.001 s).
 - Reason for "not fatal": the package shows the message. A fatal error would stop the restart logic, but a new page load (for example after `block_remote_images` changes) can succeed.
 - The test stub page (`helper/scripts/stub-renderer/`) implements this interface. Each source line is one block of 40 px.
 - Finding for the renderer (ADR-004, "Loop and jitter prevention"): when the window is occluded (for example, a locked console), WebKit delivers scroll events at a later rendering update, sometimes much later than 200 ms. A programmatic scroll can then send a `scroll` event after the 200 ms window. The stub page ignores a scroll event at the target position of the last programmatic scroll, with no time limit. The renderer should do the same.
@@ -966,9 +968,9 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Package resources: `tests/plugin/test_resources.py` reads the command, keymap and menu files. It checks the captions, the command names, the selector context of the key binding, and that there is only one keymap file.
 - Package integration: the tests in `tests/plugin/` start a fake helper (`tests/plugin/fake_helper.py`) with the real process and thread code. They also load `AceMarkdownLive.py` with stub `sublime` modules, import the built `.sublime-package`, and compare the used API names with the `sublime.py` of an installed Sublime Text. The tests do not run inside the Sublime Text plugin host.
 - Package with the real helper: `tests/plugin/test_real_helper.py` drives the package session against the built helper and renderer (handshake, `render` and `rendered`, stale `rev`, no scroll echo, `quit`). It is skipped if `build/AceMarkdownLive Preview.app` does not exist. Thus, `make test` runs it after `make helper`. `ACE_HELPER_APP` and `ACE_RENDERER_DIR` select a different app or renderer. The test shows the preview window for some seconds.
-- Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.
+- Helper: `helper/scripts/test.sh` (see below). It runs locally (invisible test mode) and in CI (visible and invisible test mode).
 - Build: a CI build with only the Command Line Tools (ADR-005).
-- CI (`.github/workflows/ci.yml`): the helper job (build and `test.sh`), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
+- CI (`.github/workflows/ci.yml`): the helper job (build, `test.sh` with a visible window, `test.sh` in the invisible test mode), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
 - Installer: `tests/installer/` (ADR-013, "Implementation"). The CI helper job runs them after the build.
 - Release (`.github/workflows/release.yml`): a dry run on each pull request that changes release files. It builds the release files and runs `install.sh` against them in a temporary HOME (ADR-013).
 - Lint: `actionlint .github/workflows/*.yml` and `shellcheck -s sh install.sh install-helper.sh` (no findings). The CI job `shell-lint` (Ubuntu) runs `shellcheck`, because the macOS runner does not have it.
@@ -978,10 +980,29 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - The Command Line Tools have no XCTest (ADR-005). Thus, the helper has no XCTest tests. Change (2026-12-12): the folder `helper/Tests/` is not used.
 - `helper/scripts/test.sh` builds the bundle, builds `AceMarkdownLiveCoreChecks`, and runs `helper/scripts/test_helper.py`. Exit code 0 means no `FAIL`.
 - `AceMarkdownLiveCoreChecks` checks the pure logic: protocol constants, revision gate, JSON number decoding, CSP strings, `ace-file:` rules, link rules, window placement math.
-- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, the application icon (D-34), no absolute build path in the executable (D-35), `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
+- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, the application icon (D-34), no absolute build path in the executable (D-35), `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog (also when the time ends before the page loads), handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, the invisible test mode, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
 - Status values: `PASS`, `FAIL`, `SKIP`, `INCONCLUSIVE`, `INFO`. A check that cannot prove its result (for example the focus check with a locked console) is `INCONCLUSIVE`, never `PASS` (D-24, D-25).
 - Evidence: `build/helper-test/` (`results.json`, PNG snapshots, one log file for each helper process).
-- The run shows a preview window for some seconds. It writes test keys in the user defaults of the bundle and removes them at the end.
+- The run writes test keys in the user defaults of the bundle and removes them at the end.
+
+#### Invisible test mode (2026-12-12)
+
+- Problem: a local test run showed preview windows and activated the helper (the focus positive control). The windows took the focus and the Mac was not usable during the run.
+- Rule: a local run must not show a window, activate an application, or take the focus. Checks that need a visible window run only in CI.
+- `test_helper.py` selects the mode:
+  - `ACE_TEST_INVISIBLE=1`: invisible.
+  - `ACE_TEST_INVISIBLE=0`: visible. Use this only in CI.
+  - Else: visible if the environment variable `CI` is set (GitHub Actions sets it), else invisible.
+- In the invisible mode, the driver starts each helper with `--test-invisible`. The helper then:
+  - sets the window alpha to 0 and ignores mouse events;
+  - keeps the window frame off all screens (also after `setFrame`, `center` and the attach logic);
+  - orders the window to the back (`orderBack`), never to the front;
+  - never activates itself: it refuses `test_activate_control`, and without `--stdio` it shows no dialog;
+  - does not save the free frame or the attached width;
+  - turns off the WebKit window occlusion detection (a private WebKit property, only if it exists), so that WebKit renders the page although the window is not on a screen.
+- In the invisible mode, these checks are `SKIP` with the reason, because they need a visible window on a screen: the on-screen part of "window: show, hide, close", the focus positive control and "no focus on show and update" (no proof without the control), the free frame after a restart, and window attach.
+- The check "invisible mode: ..." runs in both modes. It starts a helper with `--test-invisible`, shows the window and renders a document. It checks: the application is not active, the window is not key or main, the helper is not the frontmost application, no focus event, alpha 0, mouse events ignored, the window frame and the window server bounds are off all screens, and a snapshot has dark text pixels (WebKit renders).
+- The CI helper job runs `test.sh` two times: in the visible mode (all checks) and with `ACE_TEST_INVISIBLE=1` (proof of the invisible mode on CI). The evidence is in `build/helper-test/` and `build/helper-test-invisible/`.
 
 ## 7. Makefile targets
 
