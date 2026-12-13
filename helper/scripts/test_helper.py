@@ -43,6 +43,19 @@ CSP_BLOCK = CSP_ALLOW.replace("img-src ace-app: ace-file: data: https: http:", "
 RESULTS = []
 
 
+def invisible_mode():
+    """Invisible test mode (architecture section 6.1). ACE_TEST_INVISIBLE=1/0 selects it; else it is
+    on when the environment variable CI is not set (a local run never shows a window or takes the focus)."""
+    v = os.environ.get("ACE_TEST_INVISIBLE", "")
+    if v in ("0", "1"):
+        return v == "1"
+    return not os.environ.get("CI")
+
+
+INVISIBLE = invisible_mode()
+NEEDS_VISIBLE = "needs a visible window on a screen; runs only in CI (invisible test mode, architecture section 6.1)"
+
+
 def result(check, status, evidence):
     RESULTS.append({"check": check, "status": status, "evidence": evidence})
     print("[%s] %s: %s" % (status, check, evidence), flush=True)
@@ -77,6 +90,13 @@ def png_bytes(w, h, rgb):
 
 def png_rgba(path):
     """Decode an 8-bit RGBA, non-interlaced PNG (the iconutil output). Returns (w, h, rows of bytes)."""
+    w, h, bpp, rows = png_decode(path)
+    assert bpp == 4, "not 8-bit RGBA"
+    return w, h, rows
+
+
+def png_decode(path):
+    """Decode an 8-bit RGB or RGBA, non-interlaced PNG. Returns (w, h, bytes per pixel, rows of bytes)."""
     with open(path, "rb") as f:
         d = f.read()
     assert d[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
@@ -86,17 +106,19 @@ def png_rgba(path):
         body = d[pos + 8:pos + 8 + n]
         if t == b"IHDR":
             w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            assert depth == 8 and ctype == 6 and interlace == 0, "not 8-bit RGBA: %d/%d/%d" % (depth, ctype, interlace)
+            assert depth == 8 and ctype in (2, 6) and interlace == 0, \
+                "not 8-bit RGB or RGBA: %d/%d/%d" % (depth, ctype, interlace)
+            bpp = 4 if ctype == 6 else 3
         elif t == b"IDAT":
             idat += body
         pos += 12 + n
-    raw, stride, rows, prev = zlib.decompress(idat), w * 4, [], bytearray(w * 4)
+    raw, stride, rows, prev = zlib.decompress(idat), w * bpp, [], bytearray(w * bpp)
     for y in range(h):
         ft, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
         for i in range(stride):
-            a = line[i - 4] if i >= 4 else 0
+            a = line[i - bpp] if i >= bpp else 0
             b = prev[i]
-            c = prev[i - 4] if i >= 4 else 0
+            c = prev[i - bpp] if i >= bpp else 0
             if ft == 1:
                 line[i] = (line[i] + a) & 255
             elif ft == 2:
@@ -109,7 +131,7 @@ def png_rgba(path):
                 line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
         rows.append(line)
         prev = line
-    return w, h, rows
+    return w, h, bpp, rows
 
 
 def make_fixtures(fix):
@@ -204,6 +226,8 @@ class Helper:
         if renderer_dir:
             args += ["--renderer-dir", renderer_dir]
         args += extra or []
+        if INVISIBLE and "--test-invisible" not in args:
+            args.append("--test-invisible")
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
         self.name = name
         self.out = out
@@ -529,6 +553,32 @@ def t_version_source(ctx):
                "VERSION=%s; %s" % (want, others))
 
 
+def watchdog_case(ctx, broken, name, timeout, min_dt, check_name):
+    """Start the helper with the broken page and wait for the page_not_ready error."""
+    h = Helper(ctx.exe, ctx.out, name, renderer_dir=broken, extra=["--page-ready-timeout", str(timeout)])
+    try:
+        ready, _ = h.hello()
+        m = h.mark()
+        t0 = time.time()
+        h.send({"type": "config", "preview_position": "free", "block_remote_images": False})
+        h.send({"type": "render", "rev": 1, "view_id": 7, "path": None, "base_dir": None, "title": "t",
+                "text": "x", "line": None})
+        err = h.wait_type("error", 6, since=m, code="page_not_ready")
+        dt = time.time() - t0
+        time.sleep(0.3)
+        alive = h.p.poll() is None
+        count = len([e for e in h.find("error") if e.get("code") == "page_not_ready"])
+        ok = (ready and err and err.get("fatal") is False and "boom" in err.get("message", "")
+              and min_dt < dt < 4 and alive and count == 1)
+        result(check_name, "PASS" if ok else "FAIL",
+               "timer %s s; after %.2f s: %s; page_not_ready count=%d; helper still running=%s"
+               % (timeout, dt, err and {k: err[k] for k in ("code", "fatal", "message")}, count, alive))
+    finally:
+        h.close()
+        h.kill()
+        h.dump()
+
+
 @check("page watchdog")
 def t_watchdog(ctx):
     """A page that never sends pageReady gives a non-fatal error (ADR-003, ADR-011)."""
@@ -541,28 +591,14 @@ def t_watchdog(ctx):
         f.write("throw new Error('boom: renderer init failed');\n")
     with open(os.path.join(broken, "VERSION"), "w") as f:
         f.write("broken-1\n")
-    h = Helper(ctx.exe, ctx.out, "watchdog", renderer_dir=broken, extra=["--page-ready-timeout", "1.5"])
-    try:
-        ready, _ = h.hello()
-        m = h.mark()
-        t0 = time.time()
-        h.send({"type": "config", "preview_position": "free", "block_remote_images": False})
-        h.send({"type": "render", "rev": 1, "view_id": 7, "path": None, "base_dir": None, "title": "t",
-                "text": "x", "line": None})
-        err = h.wait_type("error", 6, since=m, code="page_not_ready")
-        dt = time.time() - t0
-        time.sleep(0.3)
-        alive = h.p.poll() is None
-        ok = (ready and err and err.get("fatal") is False and "boom" in err.get("message", "")
-              and 1.2 < dt < 4 and alive)
-        result("page watchdog: no pageReady -> non-fatal error page_not_ready with the page error", "PASS" if ok
-               else "FAIL", "after %.1f s: %s; helper still running=%s"
-               % (dt, err and {k: err[k] for k in ("code", "fatal", "message")}, alive))
-        # The stub page sends pageReady: no watchdog error.
-    finally:
-        h.close()
-        h.kill()
-        h.dump()
+    # Normal case: the page loads and fails long before the timer ends.
+    watchdog_case(ctx, broken, "watchdog", 1.5, 1.2,
+                  "page watchdog: no pageReady -> non-fatal error page_not_ready with the page error")
+    # Slow page load (root cause of the CI failure in run 49070985746): the timer ends before the page
+    # has run its scripts. The helper must wait for the end of the page load, then report the page error.
+    # A 0.001 s timer ends before WebKit has run the page script: the script runs in another process.
+    watchdog_case(ctx, broken, "watchdog-slow-load", 0.001, 0.0,
+                  "page watchdog: timer ends before the page loads -> the error still has the page error")
     g = Helper(ctx.exe, ctx.out, "watchdog-ok", extra=["--page-ready-timeout", "1.5"])
     try:
         g.start()
@@ -1050,9 +1086,13 @@ def t_window(ctx, h):
     h.send({"type": "test_close_window"})
     closed = h.wait_type("closed", 3, since=m)
     st3 = h.state()
-    ok = (not st0["window_visible"] and not st0["on_screen_windows"] and st1["window_visible"]
-          and st1["on_screen_windows"] and not st2["window_visible"] and closed and not st3["window_visible"]
+    # In the invisible mode the window is not on a screen: the on-screen part is for CI only.
+    on_screen_ok = INVISIBLE or (not st0["on_screen_windows"] and st1["on_screen_windows"])
+    ok = (not st0["window_visible"] and st1["window_visible"] and on_screen_ok
+          and not st2["window_visible"] and closed and not st3["window_visible"]
           and h.p.poll() is None)
+    if INVISIBLE:
+        result("window: show and hide on a screen", "SKIP", NEEDS_VISIBLE)
     result("window: show, hide, close (closed event, process continues)", "PASS" if ok else "FAIL",
            "before show visible=%s on-screen=%d; show visible=%s on-screen=%d %s; hide visible=%s; close -> "
            "closed=%s visible=%s running=%s"
@@ -1086,6 +1126,11 @@ def t_focus(ctx, h):
     if not no_focus:
         result("focus: no focus on show and update (REQ-35, R-05)", "FAIL", evidence)
         return
+    if INVISIBLE:
+        result("focus: positive control", "SKIP", "activates the helper; " + NEEDS_VISIBLE)
+        result("focus: no focus on show and update (REQ-35, R-05)", "SKIP",
+               evidence + "; no positive control, thus no proof; " + NEEDS_VISIBLE)
+        return
     if ctx.skip_focus_control:
         result("focus: positive control", "INCONCLUSIVE", "skipped (--skip-focus-control)")
         result("focus: no focus on show and update (REQ-35, R-05)", "INCONCLUSIVE",
@@ -1112,8 +1157,73 @@ def t_focus(ctx, h):
                        else "; the positive control failed, thus no proof"))
 
 
+def off_screens(rect, screens):
+    """True if the rectangle [x, y, w, h] does not intersect a screen (all in CG coordinates)."""
+    x, y, w, h = rect
+    return all(x + w <= s["x"] or s["x"] + s["w"] <= x or y + h <= s["y"] or s["y"] + s["h"] <= y
+               for s in screens)
+
+
+@check("invisible mode")
+def t_invisible(ctx):
+    """The invisible test mode (architecture section 6.1). Runs in both modes, also on CI."""
+    v = Helper(ctx.exe, ctx.out, "invisible", extra=["--test-invisible"])
+    try:
+        v.start()
+        r = v.render(1, "# Invisible\n\n" + "Dark text line for the snapshot check.\n\n" * 30)
+        states = []
+        for _ in range(3):
+            v.send({"type": "show"})
+            time.sleep(0.2)
+            states.append(v.state())
+        m = v.mark()
+        i = v._id()
+        v.send({"type": "test_activate_control", "id": i})
+        refused = v.wait_type("test_state", 5, since=m, id=i)
+        time.sleep(0.4)
+        states.append(v.state())
+        snap = v.snapshot("invisible-window.png")
+        dark = 0
+        if snap and snap.get("ok"):
+            _, _, bpp, rows = png_decode(snap["path"])
+            dark = sum(1 for row in rows for k in range(0, len(row), bpp)
+                       if row[k] < 90 and row[k + 1] < 90 and row[k + 2] < 90)
+        fv = v.focus_events(0)
+        st = states[-1]
+        server = [[b["bounds"]["X"], b["bounds"]["Y"], b["bounds"]["Width"], b["bounds"]["Height"]]
+                  for b in st["on_screen_windows"]]
+        frame = frame_list(st)
+        no_focus = not fv and not any(s["is_active"] or s["is_key_window"] or s["is_main_window"]
+                                      or s["frontmost_is_self"] for s in states)
+        hidden = (all(s["invisible_mode"] and s["alpha"] == 0 and s["ignores_mouse_events"] for s in states)
+                  and off_screens(frame, st["screens_cg"]) and all(off_screens(b, st["screens_cg"]) for b in server))
+        result("invisible mode: the helper never becomes active, key or main", "PASS" if no_focus else "FAIL",
+               "%d states: isActive=%s isKeyWindow=%s isMainWindow=%s frontmost_is_self=%s; focus events=%s; "
+               "test_activate_control refused=%s"
+               % (len(states), sorted({s["is_active"] for s in states}), sorted({s["is_key_window"] for s in states}),
+                  sorted({s["is_main_window"] for s in states}), sorted({s["frontmost_is_self"] for s in states}),
+                  [e["what"] for e in fv], refused and refused.get("refused")))
+        result("invisible mode: window alpha 0, mouse ignored, off all screens", "PASS" if hidden else "FAIL",
+               "alpha=%s ignores_mouse=%s visible=%s frame_cg=%s window server bounds=%s screens=%s"
+               % (sorted({s["alpha"] for s in states}), sorted({s["ignores_mouse_events"] for s in states}),
+                  st["window_visible"], frame, server,
+                  [[round(s["x"]), round(s["y"]), round(s["w"]), round(s["h"])] for s in st["screens_cg"]]))
+        renders = bool(r and snap and snap.get("ok") and dark > 200)
+        result("invisible mode: WebKit renders (round trip and snapshot)", "PASS" if renders else "FAIL",
+               "rendered=%s; snapshot=%s; dark pixels=%d"
+               % (r and {k: r[k] for k in ("rev", "ms")}, snap and {k: snap.get(k) for k in ("ok", "width", "height")},
+                  dark))
+    finally:
+        v.close()
+        v.kill()
+        v.dump()
+
+
 @check("window frame is kept (REQ-61)")
 def t_autosave(ctx):
+    if INVISIBLE:
+        result("window: free frame is kept after a restart (REQ-61)", "SKIP", NEEDS_VISIBLE)
+        return
     subprocess.run(["defaults", "delete", BUNDLE_ID, "FreeFrame.test"],
                    capture_output=True)
     a = Helper(ctx.exe, ctx.out, "autosave1")
@@ -1145,6 +1255,9 @@ def t_autosave(ctx):
 
 @check("window attach")
 def t_attach(ctx):
+    if INVISIBLE:
+        result("window attach: placement and the target window (REQ-63, REQ-64)", "SKIP", NEEDS_VISIBLE)
+        return
     target = Helper(ctx.exe, ctx.out, "attach-target", extra=["--frame-name", "test-target"])
     a = Helper(ctx.exe, ctx.out, "attach")
     try:
@@ -1375,8 +1488,9 @@ def main():
     ctx.qualified = dns_loopback("ace-test.localtest.me")
     ctx.version = None
     sw = subprocess.run(["sw_vers"], capture_output=True, text=True).stdout.split()
-    print("environment: %s; python %s; http server 127.0.0.1:%d; localtest.me DNS: %s; console locked: %s"
-          % (" ".join(sw), sys.version.split()[0], ctx.port, ctx.qualified, console_locked()), flush=True)
+    print("environment: %s; python %s; http server 127.0.0.1:%d; localtest.me DNS: %s; console locked: %s; "
+          "test mode: %s" % (" ".join(sw), sys.version.split()[0], ctx.port, ctx.qualified, console_locked(),
+                             "invisible" if INVISIBLE else "visible"), flush=True)
     t_start = time.time()
 
     t_core(ctx)
@@ -1412,6 +1526,7 @@ def main():
         h.kill()
         h.dump()
 
+    t_invisible(ctx)
     t_autosave(ctx)
     t_attach(ctx)
     t_real_renderer(ctx)

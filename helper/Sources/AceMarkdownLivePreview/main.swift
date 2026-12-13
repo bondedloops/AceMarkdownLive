@@ -17,6 +17,8 @@ struct Options {
     var frameName: String?
     /// pageReady watchdog time in seconds (ADR-011). Tests use a short time.
     var pageReadyTimeout: Double = 5
+    /// Invisible test mode (architecture section 6.1): a transparent window off all screens, no activation.
+    var testInvisible = false
 
 
     static func parse(_ args: [String]) -> Options {
@@ -28,6 +30,7 @@ struct Options {
             case "--version": o.version = true
             case "--test-hooks": o.testHooks = true
             case "--no-alert": o.noAlert = true
+            case "--test-invisible": o.testInvisible = true
             case "--frame-name":
                 if i + 1 < args.count { o.frameName = args[i + 1]; i += 1 }
             case "--page-ready-timeout":
@@ -54,7 +57,7 @@ if options.version {
 guard options.stdio else {
     // Started from Finder or a terminal without the protocol (ADR-007).
     FileHandle.standardError.write(Data((AceProtocol.finderLaunchMessage + "\n").utf8))
-    if !options.noAlert {
+    if !options.noAlert, !options.testInvisible {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.activate()

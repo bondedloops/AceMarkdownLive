@@ -29,6 +29,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     var pageCommitted = false
     var pageReady = false
     var pageWatchdog: Timer?
+    /// The current page load has ended (`didFinish` or `didFail`). See `startPageWatchdog`.
+    var pageLoadEnded = false
+    /// The watchdog time has ended, but the page load has not. The report waits for the end of the load.
+    var pageWatchdogDue = false
     /// The last error that the page reported (see the error capture script in makeWindow).
     var lastPageError: String?
 
@@ -108,18 +112,33 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             if self.options.testHooks { Output.send(["type": "test_file_refused", "path": path, "reason": reason]) }
         }
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 800), configuration: cfg)
+        if options.testInvisible {
+            // The invisible window is not on a screen. Without this, WebKit can stop rendering updates for
+            // an occluded window. Private WebKit property: set it only if it exists (tests only).
+            let setter = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+            if webView.responds(to: setter) {
+                // Direct call of the setter. KVC with the key "_windowOcclusionDetectionEnabled" looks for
+                // "set_windowOcclusionDetectionEnabled:" and raises an exception (found on CI).
+                typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
+                unsafeBitCast(webView.method(for: setter), to: SetBool.self)(webView, setter, false)
+            }
+        }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = true
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 800),
-                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                          backing: .buffered, defer: false)
+        let previewWindow = PreviewWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 800),
+                                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                          backing: .buffered, defer: false)
+        if options.testInvisible { previewWindow.makeInvisible() }
+        window = previewWindow
         window.title = "AceMarkdownLive Preview"
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
-        window.collectionBehavior = [.managed, .participatesInCycle, .fullScreenAuxiliary]
+        window.collectionBehavior = options.testInvisible
+            ? [.transient, .ignoresCycle, .fullScreenAuxiliary]
+            : [.managed, .participatesInCycle, .fullScreenAuxiliary]
         window.delegate = self
         window.contentView = webView
         window.minSize = NSSize(width: Placement.minWidth, height: Placement.minHeight)
@@ -288,7 +307,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func show() {
         if position.attachSide != nil { updateAttachedFrame() }
         // Show without activation: the app stays inactive and the window does not become key (REQ-35).
-        window.orderFrontRegardless()
+        // Invisible test mode: order to the back, never over the windows of other applications.
+        if options.testInvisible { window.orderBack(nil) } else { window.orderFrontRegardless() }
         updateAttachTimer()
     }
 
@@ -302,6 +322,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func loadPage() {
         pageReady = false
         pageCommitted = false
+        pageLoadEnded = false
+        pageWatchdogDue = false
         lastPageError = nil
         var req = URLRequest(url: URL(string: AceProtocol.pageURL)!)
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -312,17 +334,50 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     /// pageReady watchdog (ADR-003 "Errors", ADR-011). If the page does not send `pageReady` in
     /// `options.pageReadyTimeout` seconds, the helper sends one non-fatal `error` with the code
     /// `page_not_ready` and the last page error. It does not stop: a later `pageReady` still operates.
+    /// If the page load has not ended when the time ends, the helper waits for the end of the load
+    /// (`didFinish` or `didFail`), so that the report has the page errors of the load. A load that does
+    /// not end gets the report after `pageLoadGrace` more seconds.
+    /// The longest wait for the end of the page load after the watchdog time (seconds). It does not
+    /// depend on `pageReadyTimeout`: a short test time must not also cut the wait for the load.
+    static let pageLoadGrace: TimeInterval = 5
+
     func startPageWatchdog() {
         pageWatchdog?.invalidate()
         let nav = pageNavigation
         pageWatchdog = Timer.scheduledTimer(withTimeInterval: options.pageReadyTimeout, repeats: false) { [weak self] _ in
             guard let self, !self.pageReady, self.pageNavigation === nav else { return }
-            let detail = self.lastPageError.map { " Last page error: \($0)" } ?? " No page error was reported."
-            Output.send(["type": "error", "code": "page_not_ready", "fatal": false,
-                         "message": "AceMarkdownLive: The preview page did not start in \(self.options.pageReadyTimeout) s."
-                             + detail])
-            Output.diag("page watchdog: no pageReady after \(self.options.pageReadyTimeout) s")
+            if self.pageLoadEnded {
+                self.reportPageNotReady()
+                return
+            }
+            self.pageWatchdogDue = true
+            Output.diag("page watchdog: time ended; waiting for the end of the page load")
+            self.pageWatchdog = Timer.scheduledTimer(withTimeInterval: Self.pageLoadGrace,
+                                                     repeats: false) { [weak self] _ in
+                guard let self, self.pageNavigation === nav else { return }
+                self.reportPageNotReady()
+            }
         }
+    }
+
+    /// Sends the `page_not_ready` error one time for the current page load, if `pageReady` did not arrive.
+    func reportPageNotReady() {
+        pageWatchdog?.invalidate()
+        pageWatchdog = nil
+        pageWatchdogDue = false
+        guard !pageReady else { return }
+        let detail = lastPageError.map { " Last page error: \($0)" } ?? " No page error was reported."
+        Output.send(["type": "error", "code": "page_not_ready", "fatal": false,
+                     "message": "AceMarkdownLive: The preview page did not start in \(options.pageReadyTimeout) s."
+                         + detail])
+        Output.diag("page watchdog: no pageReady after \(options.pageReadyTimeout) s")
+    }
+
+    /// The current page load has ended. A due watchdog report is sent now (see `startPageWatchdog`).
+    func pageLoadDidEnd(_ navigation: WKNavigation?) {
+        guard navigation === pageNavigation else { return }
+        pageLoadEnded = true
+        if pageWatchdogDue { reportPageNotReady() }
     }
 
     func callRender(_ msg: [String: Any], line: Double?) {
@@ -365,6 +420,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             }
             pageReady = true
             pageWatchdog?.invalidate()
+            pageWatchdogDue = false
             Output.diag("page ready (renderer \(body["version"] as? String ?? "?"))")
             if options.testHooks {
                 Output.send(["type": "test_page_ready", "version": body["version"] as? String ?? "",
@@ -501,12 +557,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         if navigation === pageNavigation { pageCommitted = true }
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoadDidEnd(navigation)
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        pageLoadDidEnd(navigation)
         Output.send(["type": "error", "code": "page_load_failed", "message": error.localizedDescription, "fatal": false])
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
+        pageLoadDidEnd(navigation)
         Output.send(["type": "error", "code": "page_load_failed", "message": error.localizedDescription, "fatal": false])
     }
 
@@ -524,7 +586,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     func windowDidResize(_ notification: Notification) {
-        if position.attachSide != nil, !programmaticFrame {
+        if position.attachSide != nil, !programmaticFrame, !options.testInvisible {
             UserDefaults.standard.set(Double(window.frame.width), forKey: attachedWidthKey)
         }
         saveFreeFrame()
@@ -534,7 +596,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     /// Saves the free frame at once (REQ-61). The AppKit autosave can be late, and `quit` stops at once.
     func saveFreeFrame() {
-        if position == .free, !programmaticFrame {
+        if position == .free, !programmaticFrame, !options.testInvisible {
             UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: frameKey)
         }
     }
@@ -634,6 +696,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             }
         case "test_activate_control":
             // Positive control for the focus detector (D-25). The product never activates itself.
+            if options.testInvisible {
+                // The invisible test mode never activates the helper (architecture section 6.1).
+                var s = stateDict()
+                s["id"] = id
+                s["refused"] = "invisible test mode"
+                Output.send(s)
+                return
+            }
             let previous = NSWorkspace.shared.frontmostApplication
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -702,6 +772,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             "is_key_window": window.isKeyWindow,
             "is_main_window": window.isMainWindow,
             "window_visible": window.isVisible,
+            "invisible_mode": options.testInvisible,
+            "alpha": Double(window.alphaValue),
+            "ignores_mouse_events": window.ignoresMouseEvents,
             "on_screen_windows": onScreen,
             "frame": ["x": f.minX, "y": f.minY, "w": f.width, "h": f.height],
             "frame_cg": cg,
@@ -718,4 +791,56 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             "block_remote_images": blockRemoteImages,
         ]
     }
+}
+
+/// The preview window. In the invisible test mode (`--test-invisible`, architecture section 6.1), the
+/// window is transparent, ignores the mouse, and keeps its frame off all screens. Each frame change keeps
+/// the size and moves the origin off the screens. The product does not use this mode.
+final class PreviewWindow: NSWindow {
+    private(set) var invisible = false
+
+    func makeInvisible() {
+        invisible = true
+        alphaValue = 0
+        ignoresMouseEvents = true
+        hasShadow = false
+        super.setFrame(Self.offScreen(frame.size), display: false)
+    }
+
+    /// A frame that does not intersect a screen: right of and above the union of all screens.
+    static func offScreen(_ size: NSSize) -> NSRect {
+        let union = NSScreen.screens.reduce(NSRect.zero) { $0.union($1.frame) }
+        return NSRect(x: union.maxX + 2000, y: union.maxY + 2000, width: size.width, height: size.height)
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        invisible ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(invisible ? Self.offScreen(frameRect.size) : frameRect, display: flag)
+    }
+
+    override func setFrameOrigin(_ point: NSPoint) {
+        if invisible { super.setFrame(Self.offScreen(frame.size), display: false) } else { super.setFrameOrigin(point) }
+    }
+
+    override func setFrameTopLeftPoint(_ point: NSPoint) {
+        if invisible { super.setFrame(Self.offScreen(frame.size), display: false) } else { super.setFrameTopLeftPoint(point) }
+    }
+
+    override func center() {
+        if invisible { super.setFrame(Self.offScreen(frame.size), display: false) } else { super.center() }
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        if invisible { orderBack(sender) } else { super.makeKeyAndOrderFront(sender) }
+    }
+
+    override func orderFrontRegardless() {
+        if invisible { orderBack(nil) } else { super.orderFrontRegardless() }
+    }
+
+    override var canBecomeKey: Bool { invisible ? false : super.canBecomeKey }
+    override var canBecomeMain: Bool { invisible ? false : super.canBecomeMain }
 }

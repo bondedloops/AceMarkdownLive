@@ -116,13 +116,14 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
 - Run all automatic helper checks:
 
   ```sh
-  helper/scripts/test.sh           # options: --clt, --no-build, --skip-focus-control, --renderer-dir DIR
+  helper/scripts/test.sh           # options: --clt, --no-build, --skip-focus-control, --renderer-dir DIR, --out DIR
   ```
 
-  - The run shows a preview window for some seconds.
-  - The focus check activates the helper one time, then gives the focus back. Use `--skip-focus-control` to prevent this. The focus result is then `INCONCLUSIVE`.
-  - If the screen is locked, the focus result is `INCONCLUSIVE`.
-  - The results and the snapshots are in `build/helper-test/`.
+  - On your Mac, the run uses the invisible test mode (architecture section 6.1). It shows no window, it does not activate an application, and it does not take the focus.
+  - In the invisible mode, the checks that need a visible window are `SKIP`: window on screen, focus, frame persistence, and attach. CI runs them.
+  - Do not set `ACE_TEST_INVISIBLE=0` on your Mac. The visible mode shows windows and activates the helper one time. It is for CI only.
+  - In the visible mode, the focus check activates the helper one time, then gives the focus back. Use `--skip-focus-control` to prevent this. The focus result is then `INCONCLUSIVE`. If the screen is locked, the focus result is `INCONCLUSIVE`.
+  - The results and the snapshots are in `build/helper-test/` (or in the `--out` folder).
   - If `helper/Resources/renderer/` exists (or with `--renderer-dir DIR`), the scroll, link and image checks also run with the real renderer. Their names start with `real renderer:`.
 
 - Change the version:
