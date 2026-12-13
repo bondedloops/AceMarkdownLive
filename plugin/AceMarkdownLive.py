@@ -62,7 +62,7 @@ class SublimeHost:
     def not_found_dialog(self, locations):
         def ask():
             if sublime.ok_cancel_dialog(messages.not_found(locations), messages.COPY_BUTTON):
-                sublime.set_clipboard(messages.INSTALL_COMMAND)
+                sublime.set_clipboard(messages.HELPER_INSTALL_COMMAND)
 
         sublime.set_timeout(ask, 0)
 

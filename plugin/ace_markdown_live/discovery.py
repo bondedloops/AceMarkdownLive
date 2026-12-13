@@ -3,7 +3,8 @@ import os
 
 APP_NAME = "AceMarkdownLive Preview.app"
 EXECUTABLE = os.path.join("Contents", "MacOS", "AceMarkdownLivePreview")
-DEFAULT_APPS = ("/opt/homebrew/opt/ace-markdown-live/" + APP_NAME,)
+# The installer location (ADR-013). "~" is expanded at each search.
+DEFAULT_APPS = ("~/Library/Application Support/AceMarkdownLive/" + APP_NAME,)
 PACKAGE_NAME = "AceMarkdownLive"
 
 
@@ -51,7 +52,7 @@ def _locations(helper_path, packages_path, default_apps):
     app, reason = development_app(packages_path)
     yield "development checkout", app, reason
     for app in default_apps:
-        yield "Homebrew", app, None
+        yield "installed helper", os.path.expanduser(app), None
 
 
 def find_helper(helper_path, packages_path=None, default_apps=DEFAULT_APPS):

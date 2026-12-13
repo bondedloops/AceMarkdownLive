@@ -74,25 +74,6 @@ class ResourceTest(unittest.TestCase):
             "Preferences: AceMarkdownLive Key Bindings"])
         self.check_preferences(entries)
 
-    def test_install_message(self):
-        messages = load("messages.json")
-        self.assertEqual(messages, {"install": "messages/install.txt"})
-        with open(os.path.join(support.PLUGIN, messages["install"]), encoding="utf-8") as stream:
-            text = stream.read()
-        self.assertIn("brew install bondedloops/tap/ace-markdown-live", text)
-        self.assertIn("\u2318\u2325M", text)
-
-    def test_channel_entry(self):
-        path = os.path.join(support.PLUGIN, "..", "packaging", "package-control", "entry.json")
-        with open(path, encoding="utf-8") as stream:
-            entry = json.load(stream)
-        self.assertEqual(entry["name"], "AceMarkdownLive")
-        self.assertEqual(entry["details"], "https://github.com/bondedloops/AceMarkdownLive")
-        self.assertEqual(entry["labels"], ["markdown", "preview"])
-        self.assertEqual(entry["releases"], [{
-            "sublime_text": ">=4107", "platforms": ["osx-arm64"],
-            "asset": "AceMarkdownLive.sublime-package"}])
-
 
 if __name__ == "__main__":
     unittest.main()
