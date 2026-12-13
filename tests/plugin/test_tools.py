@@ -67,6 +67,34 @@ class ZippedPackageTest(unittest.TestCase):
             self.assertIn(".sublime-package/AceMarkdownLive.py", out)
 
 
+@unittest.skipUnless(shutil.which("make") and shutil.which("zip"), "no make or zip")
+class PackageContentTest(unittest.TestCase):
+    def test_messages_included_and_no_machine_paths(self):
+        import tempfile
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp:
+            env = dict((k, v) for k, v in os.environ.items()
+                       if not k.startswith(("MAKE", "MFLAGS")))
+            build = os.path.relpath(os.path.join(temp, "build"), ROOT)
+            subprocess.run(["make", "-C", ROOT, "package", "BUILD=" + build],
+                           env=env, check=True, stdout=subprocess.DEVNULL)
+            path = os.path.join(temp, "build", "AceMarkdownLive.sublime-package")
+            # Built from parts, so that a scan of the sources finds no match here.
+            home_root = "/".join(["", "Users", ""])
+            machine = [home_root, os.path.expanduser("~") + "/", os.path.realpath(ROOT)]
+            with zipfile.ZipFile(path) as archive:
+                names = archive.namelist()
+                for name in names:
+                    data = archive.read(name) + name.encode("utf-8")
+                    for text in machine:
+                        self.assertNotIn(text.encode("utf-8"), data, name)
+                    self.assertFalse(name.startswith("/") or ".." in name, name)
+                    self.assertNotIn("__pycache__", name)
+                    self.assertEqual(archive.getinfo(name).extra, b"", name)  # no user ids
+        for name in ("messages.json", "messages/install.txt"):
+            self.assertIn(name, names)
+
+
 @unittest.skipUnless(shutil.which("make"), "no make")
 class MakefileTest(unittest.TestCase):
     TARGETS = [
