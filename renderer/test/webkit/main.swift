@@ -1,11 +1,15 @@
 // Test harness (not the helper): loads the committed bundle in a WKWebView with
-// the ADR-010 CSP and runs checks.js in the page. The window is off screen and
-// the process never activates.
+// the ADR-010 CSP and runs checks.js in the page. The process never activates.
+// The default window is invisible: alpha 0, off screen, no mouse events.
+// `--ci-window` (CI only) keeps the window opaque, but also off screen.
 import AppKit
 import WebKit
 
 let arguments = CommandLine.arguments
-guard arguments.count == 5 else { fatalError("usage: harness <bundleDir> <fixturesDir> <checks.js> <outDir>") }
+let ciWindow = arguments.count == 6 && arguments[5] == "--ci-window"
+guard arguments.count == (ciWindow ? 6 : 5) else {
+    fatalError("usage: harness <bundleDir> <fixturesDir> <checks.js> <outDir> [--ci-window]")
+}
 let bundleDir = URL(fileURLWithPath: arguments[1])
 let fixturesDir = URL(fileURLWithPath: arguments[2]).standardizedFileURL
 let checks = try! String(contentsOfFile: arguments[3], encoding: .utf8)
@@ -41,6 +45,52 @@ final class Schemes: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
+// Looks for focus and for a visible window while the checks run. The window
+// data comes from the window server, not from the properties that the harness sets.
+final class Watch {
+    var samples = 0
+    var seen = false
+    var focus = Set<String>()
+    var visible = Set<String>()
+    private var observer: Any?
+
+    func start(_ window: NSWindow) {
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { [self] _ in focus.insert("didBecomeActive") }
+        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [self] _ in sample(window) }
+    }
+
+    func sample(_ window: NSWindow) {
+        samples += 1
+        let pid = ProcessInfo.processInfo.processIdentifier
+        if NSApp.isActive { focus.insert("NSApp.isActive") }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { focus.insert("frontmost application") }
+        if window.isKeyWindow { focus.insert("key window") }
+        if !window.ignoresMouseEvents { visible.insert("accepts mouse events") }
+
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetActiveDisplayList(16, &ids, &count)
+        let displays = ids.prefix(Int(count)).map(CGDisplayBounds)
+        let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        for info in list where (info[kCGWindowOwnerPID as String] as? Int32) == pid {
+            let isHarnessWindow = (info[kCGWindowNumber as String] as? Int) == window.windowNumber
+            let onscreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+            let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
+            let bounds = CGRect(dictionaryRepresentation: info[kCGWindowBounds as String] as! CFDictionary) ?? .infinite
+            let onDisplay = displays.contains { $0.intersects(bounds) }
+            if isHarnessWindow {
+                seen = true
+                if alpha != 0 { visible.insert("alpha \(alpha)") }
+                if onDisplay { visible.insert("on a display: \(bounds)") }
+            } else if onscreen && alpha != 0 && onDisplay {
+                visible.insert("other window on a display: \(bounds)")
+            }
+        }
+    }
+}
+
 final class Harness: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     let schemes = Schemes()
     var webView: WKWebView!
@@ -49,6 +99,7 @@ final class Harness: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
     var failures = 0
     var total = 0
     var modes = [false, true]
+    let watch = Watch()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let configuration = WKWebViewConfiguration()
@@ -61,7 +112,12 @@ final class Harness: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
         window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 800, height: 600),
                           styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = webView
+        if !ciWindow {
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+        }
         window.orderFrontRegardless()
+        watch.start(window)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
             print("FAIL  harness timeout")
             exit(1)
@@ -71,12 +127,36 @@ final class Harness: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
 
     func loadNext() {
         guard !modes.isEmpty else {
+            reportWindow()
             print("\n\(total - failures)/\(total) checks passed")
             exit(failures == 0 ? 0 : 1)
         }
         schemes.blockRemote = modes.removeFirst()
         messages = []
         webView.load(URLRequest(url: URL(string: "ace-app:///index.html")!))
+    }
+
+    func report(_ name: String, _ ok: Bool, _ detail: String) {
+        total += 1
+        if !ok { failures += 1 }
+        print("\(ok ? "PASS" : "FAIL")  \(name)  [\(detail)]")
+    }
+
+    func reportWindow() {
+        watch.sample(window)
+        let detail = "samples=\(watch.samples) window-seen=\(watch.seen) "
+            + "focus=\(watch.focus.sorted()) visible=\(watch.visible.sorted())"
+        print("\n## window: \(ciWindow ? "CI mode" : "invisible mode")")
+        if ciWindow {
+            // Negative control: the same detector must see this opaque window.
+            report("control: the window check sees that the CI window is not transparent",
+                   watch.seen && watch.visible.contains("alpha 1.0"), detail)
+        } else {
+            report("invisible: the app never became active or frontmost",
+                   watch.samples > 1 && watch.focus.isEmpty, detail)
+            report("invisible: the window is transparent, off every display and ignores the mouse",
+                   watch.seen && watch.visible.isEmpty, detail)
+        }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {

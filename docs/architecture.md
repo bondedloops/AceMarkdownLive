@@ -856,7 +856,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 | `npm --prefix renderer test` | `renderer-bundle` | Run the snapshot tests. |
 | `npm --prefix renderer run snapshots` | `renderer-bundle` | Write the snapshots again. |
 | `npm --prefix renderer run build:check` | `renderer-bundle` | Fail if the committed bundle is different from a new build (`make bundle-check`). |
-| `npm --prefix renderer run test:webkit` | `renderer-bundle` | Run the committed bundle in `WKWebView` under the ADR-010 CSP. Needs a macOS GUI session and only the Command Line Tools. |
+| `npm --prefix renderer run test:webkit` | `renderer-bundle` | Run the committed bundle in `WKWebView` under the ADR-010 CSP. Needs a macOS GUI session and only the Command Line Tools. The window is invisible by default (see "Invisible WebKit checks"). |
 | `helper/scripts/build.sh [--clt]` | `helper-app` | Build `build/AceMarkdownLive Preview.app`. `--clt` uses only the Command Line Tools. |
 | `helper/scripts/test.sh` | `helper-app` | Run the automatic helper checks (protocol, window, focus, images, links). |
 
@@ -969,6 +969,11 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Package integration: the tests in `tests/plugin/` start a fake helper (`tests/plugin/fake_helper.py`) with the real process and thread code. They also load `AceMarkdownLive.py` with stub `sublime` modules, import the built `.sublime-package`, and compare the used API names with the `sublime.py` of an installed Sublime Text. The tests do not run inside the Sublime Text plugin host.
 - Package with the real helper: `tests/plugin/test_real_helper.py` drives the package session against the built helper and renderer (handshake, `render` and `rendered`, stale `rev`, no scroll echo, `quit`). It is skipped if `build/AceMarkdownLive Preview.app` does not exist. Thus, `make test` runs it after `make helper`. `ACE_HELPER_APP` and `ACE_RENDERER_DIR` select a different app or renderer. The test shows the preview window for some seconds.
 - Helper: `helper/scripts/test.sh` (see below). It runs locally (invisible test mode) and in CI (visible and invisible test mode).
+- Renderer in `WKWebView` (`test:webkit`), "Invisible WebKit checks" (change 2026-12-12, user requirement: a local test must not show a window or take the focus):
+  - The default window is invisible: alpha 0, off every display, it ignores the mouse. The process has the activation policy "prohibited" and never activates.
+  - CI (`CI=true`) runs the checks two times: one time with the opaque window (also off every display), then in the invisible mode.
+  - In the invisible mode, the harness examines the state each 50 ms. The checks fail if the process becomes active or frontmost, or if the window server shows a window that is not transparent on a display.
+  - In the CI window mode, a control check makes sure that the same test sees the opaque window. No test forces the focus.
 - Build: a CI build with only the Command Line Tools (ADR-005).
 - CI (`.github/workflows/ci.yml`): the helper job (build, `test.sh` with a visible window, `test.sh` in the invisible test mode), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
 - Installer: `tests/installer/` (ADR-013, "Implementation"). The CI helper job runs them after the build.
