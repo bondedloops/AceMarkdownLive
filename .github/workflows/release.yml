@@ -1,0 +1,156 @@
+# Release workflow for AceMarkdownLive. See docs/release.md and ADR-005.
+# - On a tag vMAJOR.MINOR.PATCH: build the release files on the CI runner (D-35), install the formula from
+#   the new source archive in a local tap (source build, brew test, brew audit), then make a DRAFT GitHub
+#   release with the files. A person publishes the draft (docs/release.md).
+# - On a pull request that changes release files, and from the Actions tab: the same build and checks
+#   (dry run). The files are a workflow artifact. No release.
+# Release files:
+#   AceMarkdownLive.sublime-package  The Sublime Text package (make package). Package Control uses it (section 3.1).
+#   ace-markdown-live-VERSION.tar.gz The source archive (make dist). The formula url points to it.
+#   ace-markdown-live.rb             The formula with the url and sha256 of this release (for the tap).
+#   SHA256SUMS                       The SHA-256 of the files above.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/homebrew/**
+      - helper/scripts/build.sh
+      - Makefile
+      - VERSION
+      - CHANGELOG.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check the release files (macOS 26 arm64)
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read VERSION and compare it with the tag
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="$(tr -d ' \n' < VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION is not valid: '$version'"; exit 1; }
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $REF_NAME is not v$version (the VERSION file)."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: Make the Sublime Text package
+        run: |
+          make package
+          entries="$(unzip -Z1 build/AceMarkdownLive.sublime-package)"
+          grep -qx 'AceMarkdownLive.py' <<< "$entries" \
+            || { echo "::error::AceMarkdownLive.py is not at the root of the package."; exit 1; }
+
+      - name: Make the source archive and the release formula
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          make dist
+          archive="build/ace-markdown-live-$VERSION.tar.gz"
+          entries="$(tar -tzf "$archive")"
+          for f in VERSION LICENSE helper/scripts/build.sh helper/Resources/AppIcon.svg \
+                   helper/Resources/renderer/index.html helper/Resources/renderer/LICENSES.txt; do
+            grep -qx "ace-markdown-live-$VERSION/$f" <<< "$entries" \
+              || { echo "::error::$f is not in $archive."; exit 1; }
+          done
+          packaging/homebrew/release-formula.sh "$VERSION" "$archive" > build/ace-markdown-live.rb
+          ruby -c build/ace-markdown-live.rb
+          grep '^  \(url\|sha256\) ' build/ace-markdown-live.rb
+
+      - name: Install the release formula from a local tap (source build, test, audit)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          brew --version
+          tap=local/ace-release
+          brew tap-new --no-git "$tap"
+          archive="$PWD/build/ace-markdown-live-$VERSION.tar.gz"
+          packaging/homebrew/release-formula.sh "$VERSION" "$archive" "file://$archive" \
+            > "$(brew --repository "$tap")/Formula/ace-markdown-live.rb"
+          brew install --build-from-source "$tap/ace-markdown-live"
+          brew test "$tap/ace-markdown-live"
+          brew audit --strict --formula "$tap/ace-markdown-live"
+          ls -l "$(brew --prefix)/share/doc/ace-markdown-live"
+          app="$(brew --prefix "$tap/ace-markdown-live")/AceMarkdownLive Preview.app"
+          "$app/Contents/MacOS/AceMarkdownLivePreview" --version
+          brew uninstall "$tap/ace-markdown-live"
+          brew untap "$tap"
+
+      - name: Write the checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp build/AceMarkdownLive.sublime-package "build/ace-markdown-live-$VERSION.tar.gz" build/ace-markdown-live.rb dist/
+          (cd dist && shasum -a 256 -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Make the draft GitHub release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+
+      - name: Make the release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "## " v " ") == 1 || $0 == "## " v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $VERSION."; exit 1; }
+          cat notes.md
+
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "AceMarkdownLive $TAG" \
+            --notes-file notes.md dist/*

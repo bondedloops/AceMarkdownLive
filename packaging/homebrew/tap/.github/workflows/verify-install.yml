@@ -1,0 +1,39 @@
+# Source: packaging/homebrew/tap/ in bondedloops/AceMarkdownLive (docs/release.md, last step).
+# Installs the published formula on a new macOS 26 arm64 runner, as a user does, and proves that Homebrew
+# poured the bottle (no source build). Start it from the Actions tab after brew pr-pull.
+name: verify install
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Install from the tap
+        run: |
+          brew update
+          brew install bondedloops/tap/ace-markdown-live 2>&1 | tee install.log
+          log="$(cat install.log)"
+          grep -q 'Pouring ace-markdown-live--' <<< "$log" || { echo "::error::Homebrew did not pour a bottle."; exit 1; }
+
+      - name: Check the installed helper
+        run: |
+          brew test bondedloops/tap/ace-markdown-live
+          app="$(brew --prefix)/opt/ace-markdown-live/AceMarkdownLive Preview.app"
+          "$app/Contents/MacOS/AceMarkdownLivePreview" --version
+          codesign --verify --strict "$app"
+          codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature)='
+          attrs="$(xattr -r "$app")"
+          if grep -q com.apple.quarantine <<< "$attrs"; then echo "::error::The bundle is quarantined."; exit 1; fi
+          test -f "$app/Contents/Resources/AppIcon.icns"
+          ls -l "$(brew --prefix)/share/doc/ace-markdown-live"

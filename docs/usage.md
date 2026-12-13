@@ -128,7 +128,11 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
   - The results and the snapshots are in `build/helper-test/`.
   - If `helper/Resources/renderer/` exists (or with `--renderer-dir DIR`), the scroll, link and image checks also run with the real renderer. Their names start with `real renderer:`.
 
-- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then change the tag in the `url` line of `packaging/homebrew/ace-markdown-live.rb` to the same version, and run `helper/scripts/test.sh`.
+- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then change the version in the `url` line of `packaging/homebrew/ace-markdown-live.rb` (two times: the tag and the file name), and run `helper/scripts/test.sh`.
+
+- Change the application icon: change `docs/assets/icon.svg`, copy it to `helper/Resources/AppIcon.svg`, and run `helper/scripts/test.sh`. `build.sh` makes `AppIcon.icns` from the SVG.
+
+- Make a release: follow `docs/release.md`.
 
 - Show the version of an installed helper:
 
