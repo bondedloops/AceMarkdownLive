@@ -75,6 +75,29 @@ Source files in `renderer/src/`:
 | `page.js` | `window.AceRenderer`, Mermaid, scroll synchronization, links. |
 | `page.css`, `index.html` | The page. |
 
+#### Third-party notices (D-36, change 2026-12-12)
+
+The build writes two files from one data set: `helper/Resources/renderer/LICENSES.txt` and `THIRD_PARTY_NOTICES.md` in the repository root. `build:check` compares both.
+
+A package is in the list only if its code or its style sheet is in the bundle. The build does not use the dependency list for this. It uses two sources:
+
+- Our code: the inputs in the esbuild metafile that put bytes into the output. Also the two packages with a style sheet in `renderer.css`.
+- Mermaid: the build adds the prebuilt `mermaid.min.js`, and esbuild cannot see its content. The build reads `mermaid.min.js.map`. The map gives each package and its version. Some of these packages are inside the prebuilt parser files. The build finds them from the path comments in the map.
+- Packages inside prebuilt files: some prebuilt files contain other packages and no map shows them. `roughjs` contains `hachure-fill`, `path-data-parser`, `points-on-curve` and `points-on-path`. `@upsetjs/venn.js` contains `fmin`. The table `EMBEDDED` in `renderer/notices.mjs` lists them. The build stops when the version of the outer package changes.
+
+Limit: a package can also have copied source code of other authors in its own files (for example, `cytoscape`). The list has the license of the package. It does not have a separate entry for copied code.
+
+The version in the list is the version in the bundle. It can be different from the installed version (for example, Mermaid contains DOMPurify 3.4.17 and the renderer contains DOMPurify 3.5.1). If a version is not installed, its license files are in `renderer/third-party/`. The command `npm --prefix renderer run licenses:fetch` downloads them from the npm registry. Run it after a dependency update. `fastdom` has no license file: the command takes the "License" section of its README.
+
+Each entry has all license files and `NOTICE` files of the package. The build stops if a package has no license file, has no license name, or has an "OR" license without a choice. Choices:
+
+| Package | License expression | Choice |
+|---|---|---|
+| DOMPurify | `MPL-2.0 OR Apache-2.0` | Apache-2.0 |
+| elkjs | `EPL-2.0 OR GPL-3.0-or-later` | EPL-2.0 |
+
+The source code of elkjs is at <https://github.com/kieler/elkjs>. The build stops if `renderer.js`, `LICENSES.txt` or `THIRD_PARTY_NOTICES.md` contains an absolute home folder path of a build computer.
+
 Versions (2026-12-12): markdown-it 15.0.3, markdown-it-footnote 4.0.0, markdown-it-task-lists 2.1.1, markdown-it-emoji 3.1.0 with the `gemoji` list, github-slugger 2.0.0, github-markdown-css 5.9.0, highlight.js 11.12.0 (all languages), mermaid 12.4.1, DOMPurify 3.5.1, yaml 2.9.1, esbuild 0.28.2. `package.json` pins exact versions. The lockfile is in the repository.
 
 Decisions for GitHub fidelity:
@@ -741,7 +764,7 @@ Evidence: `spike/README.md` and `spike/evidence/` in the git history (commit `65
   - `renderer.js`: one file. It contains markdown-it, the plugins, DOMPurify, highlight.js, Mermaid and the renderer code.
   - `renderer.css`: the GitHub CSS (light), the highlight.js GitHub theme and the page CSS.
   - `VERSION`: one line with the renderer version. The helper sends it as `renderer_version` in `ready`.
-  - `LICENSES.txt`: the license texts of the libraries in the bundle (added by `renderer-bundle`; the licenses require this).
+  - `LICENSES.txt`: the license and notice texts of the libraries in the bundle (added by `renderer-bundle`; the licenses require this). See "Third-party notices" in section 2.3.
 - The bundle has no fonts. The GitHub CSS uses system fonts.
 - The helper serves the page as `ace-app:///index.html`. It sets the Content Security Policy as an HTTP header (ADR-010).
 
