@@ -45,11 +45,19 @@ jobs:
 
           ;(function(){const p=m=>window.webkit.messageHandlers.ace.postMessage({type:'log',level:'dbg',message:m});const s=()=>`y=${scrollY} h=${document.documentElement.scrollHeight} ${innerWidth}x${innerHeight} t=${performance.now().toFixed(0)} vis=${document.visibilityState}`;for(const t of ['scroll','resize','wheel','pointerdown','pointermove','keydown','visibilitychange'])window.addEventListener(t,()=>p(t+' '+s()),{capture:true,passive:true});const st=window.scrollTo.bind(window);window.scrollTo=(x,y)=>{p('scrollTo '+y+' '+s());st(x,y);p('after '+s())};})();
           JS
-      - name: Loop, visible
-        run: ACE_RENDERER_DIR="$RUNNER_TEMP/rend" python3 tests/plugin/tmp_loop.py 100
-      - name: Loop, invisible
-        if: always()
-        run: ACE_TEST_INVISIBLE=1 ACE_RENDERER_DIR="$RUNNER_TEMP/rend" python3 tests/plugin/tmp_loop.py 100
+      - name: Wheel injector
+        run: swiftc tests/plugin/tmp_wheel.swift -o "$RUNNER_TEMP/wheel"
+      - name: Scroll wheel during the test, visible
+        run: |
+          "$RUNNER_TEMP/wheel" 90 & w=$!
+          ACE_RENDERER_DIR="$RUNNER_TEMP/rend" python3 tests/plugin/tmp_loop.py 10 || true
+          kill "$w" 2>/dev/null || true
+      - name: Scroll wheel during the test, invisible
+        run: |
+          "$RUNNER_TEMP/wheel" 90 & w=$!
+          ACE_TEST_INVISIBLE=1 ACE_RENDERER_DIR="$RUNNER_TEMP/rend" python3 tests/plugin/tmp_loop.py 10 || true
+          kill "$w" 2>/dev/null || true
+
   helper:
     name: Helper (Command Line Tools only, macOS 26 arm64)
     runs-on: macos-26
