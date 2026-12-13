@@ -1,8 +1,10 @@
 """The package session against the real helper and renderer. Opt-in.
 
-Skipped when the app is not built. The test shows the preview window for some
-seconds and does not take the focus.
+Skipped when the app is not built. A local run uses the invisible test mode
+(architecture section 6.1): no window shows and the focus does not change.
 
+  ACE_TEST_INVISIBLE  1 or 0 selects the mode. Without it, the mode is visible
+                      only if CI is set. Do not use 0 on your own Mac.
   ACE_HELPER_APP    the .app bundle. Default: build/AceMarkdownLive Preview.app
   ACE_RENDERER_DIR  renderer folder, if not the one in the app or in helper/
 """
@@ -22,6 +24,29 @@ APP = os.environ.get("ACE_HELPER_APP") or os.path.join(ROOT, "build", discovery.
 EXECUTABLE = discovery.find_helper(APP, default_apps=())[0]
 
 
+INVISIBLE_ARGUMENT = "--test-invisible"
+
+
+def invisible_mode(environ=os.environ):
+    """The same selection as helper/scripts/test_helper.py."""
+    value = environ.get("ACE_TEST_INVISIBLE", "")
+    if value in ("0", "1"):
+        return value == "1"
+    return not environ.get("CI")
+
+
+def knows_invisible_mode(executable):
+    """A helper ignores an unknown argument. An older build then shows its
+    window. Thus, read the binary before the test starts it."""
+    with open(executable, "rb") as stream:
+        return INVISIBLE_ARGUMENT.encode() in stream.read()
+
+
+def helper_arguments():
+    arguments = renderer_arguments()
+    return arguments + [INVISIBLE_ARGUMENT] if invisible_mode() else arguments
+
+
 def renderer_arguments():
     """Return the helper arguments, or None if there is no renderer."""
     override = os.environ.get("ACE_RENDERER_DIR")
@@ -35,22 +60,40 @@ def renderer_arguments():
     return None
 
 
+class ModeTest(unittest.TestCase):
+    def test_selection(self):
+        for environ, expected in (
+                ({}, True), ({"CI": "true"}, False),
+                ({"CI": "true", "ACE_TEST_INVISIBLE": "1"}, True),
+                ({"ACE_TEST_INVISIBLE": "0"}, False)):
+            self.assertEqual(invisible_mode(environ), expected, environ)
+
+
 @unittest.skipUnless(EXECUTABLE, "the helper app is not built (make helper)")
 @unittest.skipIf(renderer_arguments() is None, "no renderer bundle")
 class RealHelperTest(unittest.TestCase):
     def test_session_with_the_real_helper(self):
+        if invisible_mode() and not knows_invisible_mode(EXECUTABLE):
+            self.skipTest("the helper has no invisible test mode; build it again (make helper)")
         loop = UiLoop()
         view = FakeView("# Title\n\n" + "A paragraph.\n\n" * 100,
                         path=os.path.join(support.HERE, "fixtures", "run.md"))
         host = FakeHost(view, {"helper_path": APP})
-        messages, processes = [], []
+        messages, processes, sent = [], [], []
 
         def spawn(executable, on_message, *args):
             def record(message):
                 messages.append(message)
                 on_message(message)
 
-            process = HelperProcess(executable, record, *args, extra_args=renderer_arguments())
+            process = HelperProcess(executable, record, *args, extra_args=helper_arguments())
+            send = process.send
+
+            def record_send(message):
+                sent.append(message)
+                send(message)
+
+            process.send = record_send
             processes.append(process)
             return process
 
@@ -82,7 +125,8 @@ class RealHelperTest(unittest.TestCase):
 
         # A package scroll makes no echo.
         view.position = (0.0, 800.0)
-        settle(1.0)
+        loop.run_until(lambda: protocol.scroll(view.id(), 40.0) in sent, 5)
+        settle(1.0)  # an echo would arrive in this time
         self.assertEqual(of("scroll"), [])
 
         # A stale rev gets no "rendered".

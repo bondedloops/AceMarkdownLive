@@ -99,7 +99,7 @@ make
 
 Useful targets:
 
-- `make test-plugin` runs the package tests. It needs only `python3`. It does not need Sublime Text. After `make helper`, it also runs a test with the real helper. This test shows the preview window for some seconds.
+- `make test-plugin` runs the package tests. It needs only `python3`. It does not need Sublime Text. After `make helper`, it also runs a test with the real helper. On your Mac, this test uses the invisible test mode: it shows no window and does not take the focus. It is skipped if the built helper is too old for this mode.
 - `make package` makes `build/AceMarkdownLive.sublime-package`.
 - `make dev-install` links `plugin/` into the Sublime Text `Packages` folder. `make dev-uninstall` removes the link.
 
