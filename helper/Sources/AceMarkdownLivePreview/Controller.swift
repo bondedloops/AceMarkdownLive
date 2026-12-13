@@ -227,7 +227,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         if renderer.isMissing {
             Output.send([
                 "type": "error", "code": "renderer_missing", "fatal": true,
-                "message": "AceMarkdownLive: The preview helper is damaged: the renderer files are missing (\(renderer.directory)). Run this command in Terminal: brew reinstall ace-markdown-live",
+                "message": "AceMarkdownLive: The preview helper is damaged: the renderer files are missing (\(renderer.directory)). To install the helper again, run this command in Terminal: curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install-helper.sh | bash",
             ])
             Output.diag("renderer missing in \(renderer.directory), exit")
             terminate(code: 3)

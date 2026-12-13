@@ -135,20 +135,19 @@ Status: Confirmed (2026-12-12).
 │   ├── scripts/test.sh            # Build and run all helper checks (ADR-011 entry point).
 │   ├── scripts/test_helper.py     # The self-verifying test driver that test.sh runs.
 │   ├── scripts/stub-renderer/     # Small page with the ADR-011 interface. Tests only.
+│   ├── scripts/release-files.sh   # Makes the release files of ADR-013 from a build.
+│   ├── scripts/verify-install.sh  # Runs install.sh against release files in a temporary HOME.
 │   ├── Sources/AceMarkdownLiveIconRender/  # Renders AppIcon.svg into an iconset. build.sh runs it. Not installed.
 │   ├── Resources/AppIcon.svg      # Application icon. A copy of docs/assets/icon.svg (D-34).
 │   └── Resources/renderer/        # Built renderer bundle (committed, ADR-006).
 ├── renderer/                      # Renderer source (JavaScript, package.json, package-lock.json).
-├── packaging/
-│   └── homebrew/
-│       ├── ace-markdown-live.rb   # Formula source. url and sha256 are placeholders until a release.
-│       ├── release-formula.sh     # Writes the release url and sha256 into the formula (release workflow).
-│       ├── prepare-tap.sh         # Copies the tap files and the release formula into a tap checkout.
-│       └── tap/                   # Files of the tap repository bondedloops/homebrew-tap (README, workflows).
+├── install.sh                     # curl installer: package and helper (ADR-013).
+├── install-helper.sh              # curl installer: helper only. Same file as install.sh, except the mode line.
 ├── .github/workflows/ci.yml       # CI: helper build with the Command Line Tools, helper tests, renderer bundle check.
 ├── .github/workflows/release.yml  # Release files on a v* tag (draft release). Dry run on pull requests. docs/release.md.
 ├── tests/
 │   ├── fixtures/                  # Markdown fixtures and expected HTML snapshots.
+│   ├── installer/                 # Tests of install.sh and install-helper.sh (ADR-013).
 │   └── plugin/                    # Package tests, fake helper and the `make run` driver.
 └── build/                         # Build output. Not in git.
 ```
@@ -426,6 +425,7 @@ Implementation (`scroll-math.js`):
 ### ADR-005: Distribution of the helper as a Homebrew formula with bottles
 
 - **Superseded by ADR-013 (2026-12-12, D-37).** The text below is history.
+- The files `packaging/homebrew/` (formula, tap files, scripts) are removed (2026-12-12). These parts stay valid: the findings (a) and (c) (no quarantine attribute from `curl`; the Command Line Tools build), "Application icon", and the root file `VERSION` as the one source of the version. The formula parts of "Version: one source of truth" are not valid. The release files must have the `VERSION` version (`helper/scripts/release-files.sh` checks the helper bundle).
 
 - Status: Accepted (2026-12-12). Verification findings added (2026-12-12).
 - Context: The project has no Apple Developer ID. Thus, the helper cannot be signed or notarized. macOS Gatekeeper blocks quarantined unsigned applications.
@@ -572,7 +572,7 @@ The repository is private (D-21). Thus, the check used a temporary local tap and
   > AceMarkdownLive Preview starts from Sublime Text. Open a Markdown file in Sublime Text and push ⌘⌥M, or select "Markdown Preview: Open in AceMarkdownLive" in the Command Palette.
 
   Then it stops. Change (2026-12-12): the message names the key binding and the command caption of ADR-012.
-- `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The formula test uses it.
+- `--version` prints one JSON line (`{"version": "...", "protocol": 1}`) and stops. The installer uses it to examine the installed helper (ADR-013).
 - Without `--stdio`, the helper writes the message to stderr, shows it in a dialog, and stops with the exit code 2.
 - The version comes from `CFBundleShortVersionString` in the bundle. `build.sh` writes it from the root file `VERSION` (ADR-005, "Version: one source of truth"). The bundle ID is `dev.bondedloops.acemarkdownlive.preview`.
 
@@ -605,9 +605,10 @@ Evidence: `spike/README.md`. The test driver starts the bundle executable with `
 
 #### Upgrade while the helper runs
 
-- `brew upgrade` can remove the old version folder while the old helper runs. The process continues, but it cannot read files from the removed bundle.
+- The installer replaces the bundle while the old helper can run (ADR-013). It renames the old bundle and then removes it. The process continues, but it cannot read files from the removed bundle.
 - Thus, the helper reads all renderer files into memory when it starts. The scheme handler serves the renderer from memory.
-- The next helper start uses the new version through the `opt` path.
+- The next helper start uses the new bundle at the same path. Change (2026-12-12, D-37): before, this was the Homebrew `opt` path.
+- If the renderer files are missing, the `renderer_missing` message gives the `install-helper.sh` command (change 2026-12-12, D-37; before: `brew reinstall`).
 
 #### Messages
 
@@ -881,7 +882,7 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 | Owner | Files |
 |---|---|
 | `renderer-bundle` | `renderer/`, `helper/Resources/renderer/`, `tests/fixtures/` |
-| `helper-app` | `helper/` (not `helper/Resources/renderer/`), `packaging/homebrew/`, `.github/workflows/`, `spike/` |
+| `helper-app` | `helper/` (not `helper/Resources/renderer/`), `install.sh`, `install-helper.sh`, `tests/installer/`, `.github/workflows/` (change 2026-12-12, D-37: before, also `packaging/homebrew/`) |
 | `st-plugin` | `plugin/`, `tests/plugin/`, `Makefile` |
 
 - Each sub-agent changes only its own files and its own sections in `docs/`. The lead agent merges the pull requests and resolves conflicts in `docs/`.
@@ -938,6 +939,33 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
   - The files `packaging/homebrew/` and `packaging/package-control/` are removed.
 - Rejected options: Homebrew formula and tap (ADR-005); Package Control channel (blocked by the channel check); a `.dmg` or `.zip` for a browser download (the browser sets the quarantine attribute, and Gatekeeper blocks the unsigned helper).
 
+
+#### Implementation (2026-12-12)
+
+- `install.sh` and `install-helper.sh` are the same file, except the line `ace_mode="all"` or `ace_mode="helper"`. A test makes sure of this. Thus, the helper steps are the same in the two scripts.
+- Sequence of `install.sh`:
+  1. Options: `--version X.Y.Z`, `--uninstall`, `--help`. An unknown option gives exit code 2.
+  2. A warning if `~/Library/Application Support/Sublime Text/Packages/AceMarkdownLive` is a symbolic link (`make dev-install`). This link has priority over the installed package, and the package then uses the helper of the checkout (ADR-007). The installer does not change the link.
+  3. Platform: `uname -s` is `Darwin`; Apple Silicon (`uname -m` is `arm64`, or `sysctl hw.optional.arm64` is `1` in a Rosetta shell); `sw_vers -productVersion` is 26 or more.
+  4. Sublime Text: `/Applications/Sublime Text.app`, `~/Applications/Sublime Text.app` or `~/Library/Application Support/Sublime Text`. If none exists, `install.sh` stops. `install-helper.sh` shows a warning and continues.
+  5. Download into a new temporary folder (`mktemp -d`): `SHA256SUMS`, then the helper archive (its name comes from `SHA256SUMS`), then the package (`install.sh` only). `curl` uses only `https` (`--proto =https`).
+  6. Verify each file with its line in `SHA256SUMS`. With `--version`, the archive version must be the requested version.
+  7. Examine the archive: each entry must be in `AceMarkdownLive Preview.app/` and must not contain `..`. Unpack it in the temporary folder. Remove `com.apple.quarantine`. `codesign --verify --strict`.
+  8. Only now, change the installation. Move the new bundle to `.AceMarkdownLive Preview.app.new` next to the target. Rename the old bundle to `.AceMarkdownLive Preview.app.old`. Rename the new bundle to the target name. These renames occur in one folder.
+  9. Examine the installed bundle: `codesign --verify --strict`, `--version` is the release version, no quarantine attribute. If a check fails, the installer removes the new bundle and puts the old bundle back.
+  10. Remove the old bundle. Copy the package next to its target (`.AceMarkdownLive.sublime-package.new`) and rename it (`mv -f`).
+- When the script stops (also with Ctrl-C), a trap removes the temporary folder and the staging names. If the old bundle is renamed and the target does not exist, the trap puts the old bundle back.
+- `--uninstall` removes the helper bundle (and its folder, if it is empty) and, with `install.sh`, the package. It does not change a development link.
+- The output shows paths with `~`, not the absolute home path (D-35).
+- Exit codes: 0 = done; 1 = error, nothing changed (or the old state is back); 2 = wrong options.
+- Test hooks (environment variables, for the tests only): `ACE_RELEASE_BASE_URL` replaces `https://github.com/bondedloops/AceMarkdownLive/releases`. The installer then reads `BASE/latest/download/FILE` or `BASE/download/vX.Y.Z/FILE`, and also accepts `http://` and `file://`. `ACE_TEST_ARCH`, `ACE_TEST_OS` and `ACE_TEST_MACOS_VERSION` replace the platform values. `ACE_TEST_SUBLIME_APP` is the only path where the installer looks for Sublime Text.
+- Release files: `helper/scripts/release-files.sh` makes them from a build. The helper archive has no extended attributes and no AppleDouble files (`COPYFILE_DISABLE=1`, `--no-mac-metadata`). The owner names in the archive are `root` and `wheel` (D-35). The package is the output of `make package`. `SHA256SUMS` has the `shasum -a 256` format.
+- D-35 in the executable: `build.sh` builds with `-file-prefix-map <helper folder>=helper` and runs `strip -S`. Thus, the executable contains no absolute build path. `test.sh` checks this.
+- Release workflow (`.github/workflows/release.yml`): on a `v*` tag, it stops if the tag is not `v` + `VERSION`. It builds with the Command Line Tools only, makes the release files, and runs `helper/scripts/verify-install.sh` against them. Then it makes a **draft** release. Then a second job downloads the files of the draft and runs `verify-install.sh` again. On pull requests that change release files, it runs the first job only (dry run).
+- `verify-install.sh DIR`: install (latest), install with `--version`, `--uninstall`, in a temporary HOME with only `/usr/bin:/bin:/usr/sbin:/sbin` in `PATH`. It examines `--version`, the signature, the quarantine attribute and the package bytes.
+- Tests (`tests/installer/test_installer.py`, run: `python3 -m unittest discover -s tests/installer -t tests/installer -v`): the script text goes to the shell on stdin, as with `curl | bash`. HOME is a new temporary folder. The fake release is made from the real build. Tests: fresh install; update by a second run (from an older release that the test makes from the same build); `--version`; `--uninstall` (`install.sh` and `install-helper.sh`); helper only; wrong checksum, missing `SHA256SUMS` line and missing file (nothing changes, on an empty HOME and over an installation); a failed check after the swap (the old helper comes back); Sublime Text missing; wrong platform; development link warning; quarantine attribute removed; partial download (the script cut at more than 200 positions, with `bash` and `zsh`, changes nothing); `sh`, `zsh` and `dash`; download over `http://127.0.0.1`; the two scripts are the same except the mode line; `shellcheck`; the release files.
+- The tests are skipped if there is no build. CI sets `ACE_INSTALLER_TESTS_REQUIRE_BUILD=1`: then a missing build is an error.
+
 ## 5. Performance
 
 - The package sends a `render` message after a debounce delay (50 ms for typical files). The delay increases for large buffers (ADR-003).
@@ -959,19 +987,19 @@ The `Makefile` (owned by `st-plugin`) calls these entry points. The other compon
 - Helper: `helper/scripts/test.sh` (see below). It runs locally and in CI.
 - Build: a CI build with only the Command Line Tools (ADR-005).
 - CI (`.github/workflows/ci.yml`): the helper job (build and `test.sh`), the renderer job (`npm test`, `build:check`, `test:webkit`) and the package job (`python3 -m unittest discover -s tests/plugin -t tests/plugin`). Each renderer and package step is skipped while its files do not exist.
-- Release (`.github/workflows/release.yml`): a dry run on each pull request that changes release files. It installs the formula from the new source archive and runs `brew test` and `brew audit --strict` (ADR-005, "Tap repository and release workflow").
-- Workflow lint: `actionlint .github/workflows/*.yml packaging/homebrew/tap/.github/workflows/*.yml` (no findings).
+- Installer: `tests/installer/` (ADR-013, "Implementation"). The CI helper job runs them after the build.
+- Release (`.github/workflows/release.yml`): a dry run on each pull request that changes release files. It builds the release files and runs `install.sh` against them in a temporary HOME (ADR-013).
+- Lint: `actionlint .github/workflows/*.yml` and `shellcheck -s sh install.sh install-helper.sh` (no findings). The CI job `shell-lint` (Ubuntu) runs `shellcheck`, because the macOS runner does not have it.
 
 ### 6.1 Helper tests
 
 - The Command Line Tools have no XCTest (ADR-005). Thus, the helper has no XCTest tests. Change (2026-12-12): the folder `helper/Tests/` is not used.
 - `helper/scripts/test.sh` builds the bundle, builds `AceMarkdownLiveCoreChecks`, and runs `helper/scripts/test_helper.py`. Exit code 0 means no `FAIL`.
 - `AceMarkdownLiveCoreChecks` checks the pure logic: protocol constants, revision gate, JSON number decoding, CSP strings, `ace-file:` rules, link rules, window placement math.
-- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, the application icon (D-34), the release scripts and the tap files (`release-formula.sh`, `prepare-tap.sh`, the license install in `share/doc`), `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
+- `test_helper.py` starts the real bundle executable with pipes, as the package does (ADR-007). It checks: bundle keys, ad-hoc signature, `arm64`, deployment target, the application icon (D-34), no absolute build path in the executable (D-35), `--version`, one version source (`VERSION`), start without `--stdio`, missing renderer, `pageReady` watchdog, handshake, protocol mismatch, `quit`, bad input, the fd 1 guard, the CSP, render round trip, stale `rev`, scroll in both directions, links (`open`, browser, `//host`, ignored schemes, local files, the open allowlist), the navigation guard, `ace-file:` images and refusals (symbolic links to non-images and to large files, symbolic link loops, `..`, percent-encoding, `/path` from the repository root), the render payload (`repoRoot`), `rendered.error`, remote images (`127.0.0.1` and a host name, ATS), no `Referer`, `block_remote_images` in both directions, window show, hide and close, no focus with a positive control, frame persistence, attach right and left (with an independent Python model of the placement), the target is not moved, a 2 MB buffer, the real renderer (Mermaid under the CSP; `SKIP` if the bundle is missing), stdin end-of-file, and parent death.
 - Status values: `PASS`, `FAIL`, `SKIP`, `INCONCLUSIVE`, `INFO`. A check that cannot prove its result (for example the focus check with a locked console) is `INCONCLUSIVE`, never `PASS` (D-24, D-25).
 - Evidence: `build/helper-test/` (`results.json`, PNG snapshots, one log file for each helper process).
 - The run shows a preview window for some seconds. It writes test keys in the user defaults of the bundle and removes them at the end.
-- Formula: `make brew-test` with a local tap (ADR-005).
 
 ## 7. Makefile targets
 
