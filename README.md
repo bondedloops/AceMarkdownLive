@@ -7,7 +7,17 @@ renders complex .md files in a stunningly beautiful way. It even supports [Merma
 diagrams out of the box. The preview intentionally looks the way your markdown will look 
 on GitHub, which is where they usually end-up anyway. You never need to wonder.
 
-Status: pre-release (0.1.0).
+Version 0.1.0.
+
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash
+```
+
+Then restart Sublime Text, open a Markdown file and push ⌘⌥M.
+
+You do not need Homebrew, Package Control, Xcode or an administrator password. Requirements: macOS 26 or later on an Apple Silicon Mac, and Sublime Text 4.
 
 ## Features
 
@@ -25,19 +35,17 @@ Status: pre-release (0.1.0).
 - macOS 26 (Tahoe) or later, on an Apple Silicon Mac.
 - Sublime Text 4 (build 4107 or later).
 
-## Installation
-
-Run this command in Terminal:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash
-```
-
-It installs the Sublime Text package and the preview helper. You do not need Homebrew, Package Control, Xcode or an administrator password. To update, run it again. To remove, add `-s -- --uninstall` after `bash`.
-
 ## Use
 
 Open a Markdown file and push ⌘⌥M. Or push ⌘⇧P, type `preview`, and select **Markdown Preview: Open in AceMarkdownLive**. Or right-click in the file and select **Open in AceMarkdownLive**.
+
+## Update or remove
+
+To update, run the install command again. To remove AceMarkdownLive:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bondedloops/AceMarkdownLive/main/install.sh | bash -s -- --uninstall
+```
 
 ## Documentation
 
