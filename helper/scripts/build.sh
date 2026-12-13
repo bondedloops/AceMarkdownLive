@@ -36,7 +36,10 @@ APP="$OUT/$APP_NAME"
 echo "build.sh: configuration=$CONFIG DEVELOPER_DIR=${DEVELOPER_DIR:-(default: $(xcode-select -p 2>/dev/null || echo none))}"
 echo "build.sh: swiftc=$(xcrun --find swiftc)"
 
-swift build --package-path "$HELPER" -c "$CONFIG" --disable-sandbox --product "$EXE"
+# D-35: no absolute build path in the executable. The prefix map changes the source paths (#file, debug
+# information) to "helper/...". "strip -S" below removes the debug map (paths of the object files).
+swift build --package-path "$HELPER" -c "$CONFIG" --disable-sandbox --product "$EXE" \
+  -Xswiftc -file-prefix-map -Xswiftc "$HELPER=helper"
 BIN="$(swift build --package-path "$HELPER" -c "$CONFIG" --show-bin-path)/$EXE"
 
 mkdir -p "$OUT"
@@ -44,6 +47,7 @@ mkdir -p "$OUT"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$EXE"
+strip -S "$APP/Contents/MacOS/$EXE"
 cp "$HELPER/Info.plist" "$APP/Contents/Info.plist"
 # One source of truth for the version: the root VERSION file (ADR-005).
 VERSION="$(tr -d ' \n' < "$ROOT/VERSION")"

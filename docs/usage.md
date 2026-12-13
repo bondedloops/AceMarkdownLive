@@ -125,7 +125,20 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
   - The results and the snapshots are in `build/helper-test/`.
   - If `helper/Resources/renderer/` exists (or with `--renderer-dir DIR`), the scroll, link and image checks also run with the real renderer. Their names start with `real renderer:`.
 
-- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then change the version in the `url` line of `packaging/homebrew/ace-markdown-live.rb` (two times: the tag and the file name), and run `helper/scripts/test.sh`.
+- Change the version: edit the file `VERSION` in the repository root (one line, for example `0.2.0`). This is the only place. `build.sh` writes it into the helper bundle. Then run `helper/scripts/test.sh`.
+
+- Test the installer (`install.sh`, `install-helper.sh`) after a build. The tests use a temporary HOME and a fake local release. They do not change your installation:
+
+  ```sh
+  python3 -m unittest discover -s tests/installer -t tests/installer -v
+  ```
+
+- Make the release files from a build, and run `install.sh` against them in a temporary HOME:
+
+  ```sh
+  helper/scripts/release-files.sh          # writes build/release/
+  helper/scripts/verify-install.sh build/release
+  ```
 
 - Change the application icon: change `docs/assets/icon.svg`, copy it to `helper/Resources/AppIcon.svg`, and run `helper/scripts/test.sh`. `build.sh` makes `AppIcon.icns` from the SVG.
 
@@ -134,7 +147,7 @@ The helper needs only the Xcode Command Line Tools. Xcode is not necessary.
 - Show the version of an installed helper:
 
   ```sh
-  "/opt/homebrew/opt/ace-markdown-live/AceMarkdownLive Preview.app/Contents/MacOS/AceMarkdownLivePreview" --version
+  ~/Library/Application\ Support/AceMarkdownLive/AceMarkdownLive\ Preview.app/Contents/MacOS/AceMarkdownLivePreview --version
   ```
 
 ## 7. Troubleshooting
