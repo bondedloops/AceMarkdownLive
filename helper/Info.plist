@@ -8,6 +8,9 @@
 	<string>AceMarkdownLive Preview</string>
 	<key>CFBundleExecutable</key>
 	<string>AceMarkdownLivePreview</string>
+	<!-- helper/scripts/build.sh makes Contents/Resources/AppIcon.icns from helper/Resources/AppIcon.svg (D-34). -->
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.bondedloops.acemarkdownlive.preview</string>
 	<key>CFBundleInfoDictionaryVersion</key>

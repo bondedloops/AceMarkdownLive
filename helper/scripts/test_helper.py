@@ -73,6 +73,43 @@ def png_bytes(w, h, rgb):
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+def png_rgba(path):
+    """Decode an 8-bit RGBA, non-interlaced PNG (the iconutil output). Returns (w, h, rows of bytes)."""
+    with open(path, "rb") as f:
+        d = f.read()
+    assert d[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    pos, idat, w = 8, b"", 0
+    while pos < len(d):
+        n, t = struct.unpack(">I4s", d[pos:pos + 8])
+        body = d[pos + 8:pos + 8 + n]
+        if t == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            assert depth == 8 and ctype == 6 and interlace == 0, "not 8-bit RGBA: %d/%d/%d" % (depth, ctype, interlace)
+        elif t == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw, stride, rows, prev = zlib.decompress(idat), w * 4, [], bytearray(w * 4)
+    for y in range(h):
+        ft, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            b = prev[i]
+            c = prev[i - 4] if i >= 4 else 0
+            if ft == 1:
+                line[i] = (line[i] + a) & 255
+            elif ft == 2:
+                line[i] = (line[i] + b) & 255
+            elif ft == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif ft == 4:
+                p_ = a + b - c
+                pa, pb, pc = abs(p_ - a), abs(p_ - b), abs(p_ - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return w, h, rows
+
+
 def make_fixtures(fix):
     os.makedirs(os.path.join(fix, "img dir"), exist_ok=True)
     os.makedirs(os.path.join(fix, "www"), exist_ok=True)
@@ -394,6 +431,53 @@ def t_bundle(ctx):
            and minos.group(1) == "26.0" else "FAIL", "archs=%s minos=%s" % (archs, minos and minos.group(1)))
 
 
+@check("bundle: application icon")
+def t_icon(ctx):
+    """D-34: build.sh renders helper/Resources/AppIcon.svg into Contents/Resources/AppIcon.icns."""
+    name = "bundle: application icon (D-34)"
+    with open(os.path.join(ctx.app, "Contents", "Info.plist"), "rb") as f:
+        icon_key = plistlib.load(f).get("CFBundleIconFile")
+    icns = os.path.join(ctx.app, "Contents", "Resources", "AppIcon.icns")
+    if icon_key != "AppIcon" or not os.path.isfile(icns):
+        result(name, "FAIL", "CFBundleIconFile=%r; AppIcon.icns exists=%s" % (icon_key, os.path.isfile(icns)))
+        return
+    with open(os.path.join(HELPER_DIR, "Resources", "AppIcon.svg"), "rb") as a, \
+            open(os.path.join(ROOT, "docs", "assets", "icon.svg"), "rb") as b:
+        same_source = a.read() == b.read()
+    out = os.path.join(ctx.out, "icon.iconset")
+    subprocess.run(["rm", "-rf", out], check=True)
+    r = subprocess.run(["iconutil", "-c", "iconset", "-o", out, icns], capture_output=True, text=True)
+    want = {}
+    for pt in (16, 32, 128, 256, 512):
+        want["icon_%dx%d.png" % (pt, pt)] = pt
+        want["icon_%dx%d@2x.png" % (pt, pt)] = pt * 2
+    got = {}
+    for fn in sorted(os.listdir(out)) if r.returncode == 0 else []:
+        with open(os.path.join(out, fn), "rb") as f:
+            got[fn] = struct.unpack(">II", f.read(24)[16:24])
+    sizes_ok = set(got) == set(want) and all(got[k] == (v, v) for k, v in want.items())
+    # Pixels of the 1024 image prove a real render: transparent corner, dark editor half, light preview half,
+    # blue sync circle (docs/assets/icon.svg).
+    px, pixels_ok = {}, False
+    if sizes_ok:
+        _, _, rows = png_rgba(os.path.join(out, "icon_512x512@2x.png"))
+
+        def at(x, y):
+            return tuple(rows[y][x * 4:x * 4 + 4])
+        px = {"corner": at(20, 20), "editor": at(300, 880), "preview": at(800, 880), "sync": at(470, 512)}
+
+        def near(p, rgb, tol=24):
+            return p[3] >= 250 and all(abs(p[i] - rgb[i]) <= tol for i in range(3))
+        pixels_ok = (px["corner"][3] == 0 and near(px["editor"], (0x1F, 0x24, 0x30))
+                     and near(px["preview"], (0xF6, 0xF8, 0xFA)) and near(px["sync"], (0x25, 0x63, 0xEB), 40))
+    ok = same_source and sizes_ok and pixels_ok
+    result(name, "PASS" if ok else "FAIL",
+           "CFBundleIconFile=%s; AppIcon.svg = docs/assets/icon.svg: %s; iconutil exit=%d; images=%s; pixels=%s"
+           % (icon_key, same_source, r.returncode,
+              ",".join("%s=%dx%d" % (k.replace("icon_", "").replace(".png", ""), *v) for k, v in sorted(got.items())),
+              px))
+
+
 @check("--version prints one JSON line")
 def t_version(ctx):
     r = subprocess.run([ctx.exe, "--version"], capture_output=True, text=True, timeout=10)
@@ -422,7 +506,8 @@ def t_version_source(ctx):
         formula = f.read()
     url = re.search(r'^  url "([^"]+)"', formula, re.M)
     checks_version = "File.read(\"VERSION\")" in formula
-    ok = url and url.group(1).endswith("/v%s.tar.gz" % want) and checks_version
+    ok = url and url.group(1).endswith("/releases/download/v%s/ace-markdown-live-%s.tar.gz" % (want, want)) \
+        and checks_version
     result("version: formula url and install check use VERSION", "PASS" if ok else "FAIL",
            "url=%s; install compares VERSION with the formula version=%s" % (url and url.group(1), checks_version))
     # Other components (not owned by helper-app): compare only if they exist.
@@ -442,6 +527,86 @@ def t_version_source(ctx):
         bad = [(n, v) for n, v in others if v != want]
         result("version: other components agree with VERSION", "FAIL" if bad else "PASS",
                "VERSION=%s; %s" % (want, others))
+
+
+@check("release files")
+def t_release(ctx):
+    """docs/release.md, ADR-005, D-36: release-formula.sh, prepare-tap.sh, the tap files, the license install."""
+    import hashlib
+    import shutil
+    import tempfile
+    hb = os.path.join(ROOT, "packaging", "homebrew")
+    with open(os.path.join(ROOT, "VERSION")) as f:
+        version = f.read().strip()
+    with open(os.path.join(hb, "ace-markdown-live.rb")) as f:
+        source = f.read()
+    tmp = tempfile.mkdtemp(prefix="ace-release-", dir=ctx.out)
+    try:
+        archive = os.path.join(tmp, "ace-markdown-live-%s.tar.gz" % version)
+        with open(archive, "wb") as f:
+            f.write(b"release-formula test archive\n")
+        with open(archive, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        r = subprocess.run([os.path.join(hb, "release-formula.sh"), version, archive],
+                           capture_output=True, text=True, timeout=30)
+        out = r.stdout
+        url = "https://github.com/bondedloops/AceMarkdownLive/releases/download/v%s/ace-markdown-live-%s.tar.gz" \
+            % (version, version)
+        rest_same = [l for l in out.splitlines() if not l.startswith(("  url ", "  sha256 "))] == \
+            [l for l in source.splitlines() if not l.startswith(("  url ", "  sha256 "))]
+        formula = os.path.join(tmp, "ace-markdown-live.rb")
+        with open(formula, "w") as f:
+            f.write(out)
+        syntax = subprocess.run(["ruby", "-c", formula], capture_output=True, text=True).returncode
+        ok = (r.returncode == 0 and ('  url "%s"' % url) in out and ('  sha256 "%s"' % sha) in out and rest_same
+              and syntax == 0)
+        result("release: release-formula.sh writes the release url and the archive sha256", "PASS" if ok else "FAIL",
+               "exit=%d url ok=%s sha256 ok=%s other lines unchanged=%s ruby -c exit=%d stderr=%r"
+               % (r.returncode, url in out, sha in out, rest_same, syntax, r.stderr.strip()[:120]))
+        bad = subprocess.run([os.path.join(hb, "release-formula.sh"), "9.9.9", archive], capture_output=True,
+                             text=True, timeout=30)
+        result("release: release-formula.sh refuses a version that is not the VERSION file",
+               "PASS" if bad.returncode == 1 and bad.stdout == "" else "FAIL",
+               "exit=%d stderr=%r" % (bad.returncode, bad.stderr.strip()))
+        tap = os.path.join(tmp, "tap")
+        subprocess.run(["git", "init", "-q", tap], check=True)
+        placeholder = subprocess.run([os.path.join(hb, "prepare-tap.sh"), tap, os.path.join(hb, "ace-markdown-live.rb")],
+                                     capture_output=True, text=True, timeout=30)
+        p = subprocess.run([os.path.join(hb, "prepare-tap.sh"), tap, formula], capture_output=True, text=True,
+                           timeout=30)
+        files = sorted(os.path.relpath(os.path.join(d, n), tap) for d, _, ns in os.walk(tap) if ".git" not in
+                       os.path.relpath(d, tap).split(os.sep) for n in ns)
+        with open(os.path.join(tap, "Formula", "ace-markdown-live.rb")) as f:
+            copied = f.read() == out
+        want = [".github/dependabot.yml", ".github/workflows/publish.yml", ".github/workflows/tests.yml",
+                ".github/workflows/verify-install.yml", "Formula/ace-markdown-live.rb", "README.md"]
+        ok = placeholder.returncode == 1 and p.returncode == 0 and files == want and copied
+        result("release: prepare-tap.sh fills a tap checkout and refuses the placeholder sha256",
+               "PASS" if ok else "FAIL", "placeholder exit=%d; exit=%d; files=%s; formula copied=%s"
+               % (placeholder.returncode, p.returncode, files, copied))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    with open(os.path.join(hb, "tap", ".github", "workflows", "tests.yml")) as f:
+        tests = f.read()
+    with open(os.path.join(hb, "tap", ".github", "workflows", "publish.yml")) as f:
+        publish = f.read()
+    with open(os.path.join(hb, "tap", "README.md")) as f:
+        readme = f.read()
+    ok = ("os: [ macos-26 ]" in tests and "ubuntu" not in tests and "brew test-bot --only-formulae" in tests
+          and "brew pr-pull" in publish and "--github-packages" not in publish
+          and "brew install bondedloops/tap/ace-markdown-live" in readme)
+    result("release: tap files (test-bot on macos-26 only, pr-pull to GitHub Releases, README install command)",
+           "PASS" if ok else "FAIL", "tests.yml macos-26 only=%s; publish.yml pr-pull=%s; README=%s"
+           % ("os: [ macos-26 ]" in tests and "ubuntu" not in tests, "brew pr-pull" in publish,
+              "brew install bondedloops/tap/ace-markdown-live" in readme))
+    lic = ('doc.install "LICENSE", "helper/Resources/renderer/LICENSES.txt"' in source
+           and 'doc.install "THIRD_PARTY_NOTICES.md" if File.exist?("THIRD_PARTY_NOTICES.md")' in source
+           and 'assert_path_exists doc/"LICENSES.txt"' in source)
+    present = [n for n in ("LICENSE", "THIRD_PARTY_NOTICES.md", "helper/Resources/renderer/LICENSES.txt")
+               if os.path.isfile(os.path.join(ROOT, n))]
+    result("release: the formula installs the license texts in share/doc (D-36)",
+           "PASS" if lic and "LICENSE" in present and "helper/Resources/renderer/LICENSES.txt" in present else "FAIL",
+           "install and test lines=%s; files in the tree=%s" % (lic, present))
 
 
 @check("page watchdog")
@@ -1291,6 +1456,8 @@ def main():
 
     t_core(ctx)
     t_bundle(ctx)
+    t_icon(ctx)
+    t_release(ctx)
     t_version(ctx)
     t_version_source(ctx)
     t_finder(ctx)
